@@ -113,10 +113,34 @@ class MidiFileTriggerController private constructor(appContext: Context) {
                 }
                 noteStateMachine.stopPlaying(key)
                 result = applyImportedAsset(current, prepared)
-                s.set(result!!)
+                if (prepared.assetType == ASSET_MIDI) {
+                    // File-derived inputs depend only on the immutable prepared
+                    // file, never on cell state, so they are read outside the gate.
+                    val programs = MidiInitialPrograms.fromFile(prepared.file)
+                    val tempoFromFile = service?.getMidiFileTempo(prepared.file.absolutePath) ?: -1f
+                    val sets = FileInstrumentSetStore.get(appContext)
+                    // Fix-lane lesson: every state decision is re-read under the
+                    // same gate that guards the write, so a record claim or cell
+                    // edit between the outer read and this point cannot slip in.
+                    synchronized(MidiRecordSession.gate) {
+                        if (!replacementAllowed(MidiRecordSession.inFlight, MidiRecordSession.cellId, MidiRecordSession.pendingSave))
+                            throw IllegalStateException("Cannot replace asset while recording or saving")
+                        val base = cellId?.let { id ->
+                            s.get(id) ?: throw IllegalStateException("Cell no longer exists")
+                        } ?: current
+                        val imported = planMidiImportReset(applyImportedAsset(base, prepared), tempoFromFile)
+                        val otherReferences = s.all().filter { it.id != base.id }.mapNotNull { it.instrumentSetId }.toSet()
+                        sets.removeUnreferenced(otherReferences + listOfNotNull(base.instrumentSetId))
+                        val withSet = sets.replaceForCell(imported, base.instrumentSetId, otherReferences, programs, "${prepared.file.name} instruments")
+                            ?: throw IllegalStateException("file instrument-set capacity full")
+                        result = withSet
+                    }
+                }
+                val committed = result!!
+                s.set(committed)
                 // Re-arm the new MP3 asset now (its PCM cache was written at
                 // import) so the first press after replace is instant.
-                if (result.isMp3) warmCell(result)
+                if (committed.isMp3) warmCell(committed)
             } catch (failure: Exception) {
                 prepared.file.delete()
                 error = failure.message ?: "Unable to replace asset"
@@ -1241,3 +1265,21 @@ internal fun resolveTrackRoute(localChannel: Int?, fileSource: Boolean, channelB
     if (base !in 16..240 || base % 16 != 0) return -2
     return base + localChannel
 }
+
+/**
+ * Pure MIDI-import decision: a freshly imported MIDI file owns nothing of the
+ * old cell's file-specific routing. Carried track selections/remaps and a
+ * MAIN instrument-set choice would route the new file's events into MAIN
+ * channels 0–15 and let its program changes clobber the main instruments, so
+ * they reset unconditionally; the channel remap resets with them. Trigger,
+ * loop, mode, asset and instrument-set identity fields are untouched, and the
+ * cell keeps its tempo unless the file supplies a readable one (> 0).
+ */
+internal fun planMidiImportReset(cell: SequencerCell, tempoFromFile: Float): SequencerCell =
+    cell.copy(
+        selectedTracks = null,
+        trackChannels = emptyMap(),
+        trackInstrumentSets = emptyMap(),
+        channel = -1,
+        tempo = if (tempoFromFile > 0f) tempoFromFile.toDouble() else cell.tempo,
+    )

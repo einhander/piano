@@ -11,6 +11,25 @@ import java.util.Locale
 
 data class PreparedSequencerAsset(val file: File, val assetType: String)
 
+/**
+ * Counter-dedupe a stored file name against a directory listing:
+ * `song.mid`, then `song_1.mid`, `song_2.mid`… No UUID suffix — the panel
+ * title and the default instrument-set name derive from the stored name, so
+ * the on-disk name must stay human-readable. The caller must still create the
+ * file atomically (`File.createNewFile`) to survive a race; on a lost race it
+ * re-lists and the counter advances.
+ */
+internal fun uniqueTargetName(dirListing: List<String>, base: String, ext: String): String {
+    val taken = dirListing.toSet()
+    var name = "$base$ext"
+    var counter = 1
+    while (name in taken) {
+        name = "${base}_$counter$ext"
+        counter++
+    }
+    return name
+}
+
 /** Apply only after validation succeeded; trigger and loop settings are retained. */
 fun applyImportedAsset(cell: SequencerCell, asset: PreparedSequencerAsset): SequencerCell = cell.copy(
     filePath = asset.file.absolutePath, assetType = asset.assetType, mode = MODE_FILE,
@@ -59,9 +78,18 @@ object SequencerAssetImporter {
             val safeName = displayName.substringAfterLast('/').substringAfterLast('\\')
                 .replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.').ifBlank { "asset" }.take(80)
             val extension = if (hint == ASSET_MP3) ".mp3" else ".mid"
-            var target: File
-            do { target = File(directory, "${safeName.substringBeforeLast('.', safeName)}_${java.util.UUID.randomUUID()}$extension") }
-            while (!target.createNewFile())
+            val stem = safeName.substringBeforeLast('.', safeName)
+            var reserved: File? = null
+            var attempts = 0
+            while (reserved == null) {
+                attempts++
+                check(attempts <= 4096) { "Unable to reserve a file name in the asset directory" }
+                // Clean original name with counter dedupe (no UUID). Re-list on a
+                // lost createNewFile race so the counter advances past it.
+                val candidate = File(directory, uniqueTargetName(directory.list()?.toList() ?: emptyList(), stem, extension))
+                if (candidate.createNewFile()) reserved = candidate
+            }
+            val target = reserved
             try {
                 target.outputStream().buffered().use { out ->
                     val buffer = ByteArray(16 * 1024)
