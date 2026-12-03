@@ -48,4 +48,73 @@ class SequencerAssetImporterTest {
         assertNull(replaced.instrumentSetId)
         assertEquals(ASSET_MP3, replaced.assetType)
     }
+
+    @Test fun sameNameImportsDedupeWithCounterAndNoUuid() {
+        val dir = Files.createTempDirectory("assets").toFile()
+        fun import() = SequencerAssetImporter.importStream(
+            "song.mid", "audio/midi", ByteArrayInputStream(midi()), dir) { _, _ -> fail("not MP3") }
+        assertEquals("song.mid", import().file.name)
+        assertEquals("song_1.mid", import().file.name)
+        assertEquals("song_2.mid", import().file.name)
+        for (f in dir.listFiles().orEmpty()) {
+            assertFalse("UUID pollution in ${f.name}", f.name.contains(Regex("[0-9a-f]{8}-[0-9a-f]{4}")))
+        }
+    }
+
+    @Test fun sanitizationAndTypeEnforcedExtensionKept() {
+        val dir = Files.createTempDirectory("assets").toFile()
+        val messy = SequencerAssetImporter.importStream(
+            "my song(1).mid", "audio/midi", ByteArrayInputStream(midi()), dir) { _, _ -> fail("not MP3") }
+        assertEquals("my_song_1_.mid", messy.file.name)
+        // .midi resolves to MIDI; the stored extension comes from the type.
+        val long = SequencerAssetImporter.importStream(
+            "take.midi", "audio/midi", ByteArrayInputStream(midi()), dir) { _, _ -> fail("not MP3") }
+        assertEquals("take.mid", long.file.name)
+    }
+
+    @Test fun uniqueTargetNameCountersAgainstListingOnly() {
+        assertEquals("song.mid", uniqueTargetName(emptyList(), "song", ".mid"))
+        assertEquals("song_1.mid", uniqueTargetName(listOf("song.mid"), "song", ".mid"))
+        assertEquals("song_2.mid", uniqueTargetName(listOf("song.mid", "song_1.mid"), "song", ".mid"))
+        assertEquals("a_1.mp3", uniqueTargetName(listOf("a.mp3"), "a", ".mp3"))
+        // Unrelated names do not shift the counter.
+        assertEquals("song_1.mid", uniqueTargetName(listOf("other.mid", "song.mid"), "song", ".mid"))
+    }
+
+    @Test fun planMidiImportResetClearsRoutingAndAppliesFileTempo() {
+        val cell = SequencerCell(7, note = 60, filePath = "old.mid", loop = true, tempo = 99.0,
+            selectedTracks = listOf(2), trackChannels = mapOf(2 to 3),
+            trackInstrumentSets = mapOf(2 to TRACK_INSTRUMENT_MAIN), instrumentSetId = "set", channel = 3)
+        val planned = planMidiImportReset(cell, 132f)
+        assertNull(planned.selectedTracks)
+        assertTrue(planned.trackChannels.isEmpty())
+        assertTrue(planned.trackInstrumentSets.isEmpty())
+        assertEquals(-1, planned.channel)
+        assertEquals(132.0, planned.tempo, 0.0)
+        // Identity, trigger, loop and set ownership are not this decision's business.
+        assertEquals(7, planned.id)
+        assertEquals(60, planned.note)
+        assertTrue(planned.loop)
+        assertEquals("set", planned.instrumentSetId)
+        assertEquals("old.mid", planned.filePath)
+    }
+
+    @Test fun planMidiImportResetKeepsTempoWhenFileTempoUnavailable() {
+        val cell = SequencerCell(1, tempo = 99.0, selectedTracks = listOf(0), channel = 5)
+        for (unavailable in floatArrayOf(-1f, 0f)) {
+            val planned = planMidiImportReset(cell, unavailable)
+            assertEquals(99.0, planned.tempo, 0.0)
+            assertNull(planned.selectedTracks)
+            assertEquals(-1, planned.channel)
+        }
+    }
+
+    @Test fun planMidiImportResetLeavesMp3AssetFieldsUntouched() {
+        val cell = SequencerCell(2, filePath = "a.mp3", assetType = ASSET_MP3, tempo = 99.0, note = 61)
+        val planned = planMidiImportReset(cell, 140f)
+        assertEquals(ASSET_MP3, planned.assetType)
+        assertEquals(MODE_FILE, planned.mode)
+        assertEquals("a.mp3", planned.filePath)
+        assertEquals(61, planned.note)
+    }
 }
