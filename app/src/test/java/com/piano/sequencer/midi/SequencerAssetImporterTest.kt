@@ -72,6 +72,24 @@ class SequencerAssetImporterTest {
         assertEquals("take.mid", long.file.name)
     }
 
+    @Test fun unicodeFileNamesSurviveSanitization() {
+        val dir = Files.createTempDirectory("assets").toFile()
+        val cyrillic = SequencerAssetImporter.importStream(
+            "Этюд№5 (live).mid", "audio/midi", ByteArrayInputStream(midi()), dir) { _, _ -> fail("not MP3") }
+        // Letters/digits kept; spaces, parens and the № sign (category So) become "_".
+        assertEquals("Этюд_5__live_.mid", cyrillic.file.name)
+        // Path components never survive.
+        assertEquals("файл.mid", sanitizeFileName("C:\\\\tmp\\\\файл.mid"))
+        // Non-ASCII dot look-alikes must not spoof the extension.
+        assertEquals("a_b.mid", sanitizeFileName("a\u2024b.mid"))
+        // NFC: decomposed "o\u0308" collapses to the precomposed glyph.
+        assertEquals("пӧй.mid", sanitizeFileName("по\u0308й.mid"))
+        // Cyrillic names dedupe with the same counter scheme.
+        val again = SequencerAssetImporter.importStream(
+            "Этюд№5 (live).mid", "audio/midi", ByteArrayInputStream(midi()), dir) { _, _ -> fail("not MP3") }
+        assertEquals("Этюд_5__live__1.mid", again.file.name)
+    }
+
     @Test fun uniqueTargetNameCountersAgainstListingOnly() {
         assertEquals("song.mid", uniqueTargetName(emptyList(), "song", ".mid"))
         assertEquals("song_1.mid", uniqueTargetName(listOf("song.mid"), "song", ".mid"))

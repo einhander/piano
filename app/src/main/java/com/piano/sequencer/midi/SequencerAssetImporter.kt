@@ -30,6 +30,19 @@ internal fun uniqueTargetName(dirListing: List<String>, base: String, ext: Strin
     return name
 }
 
+/**
+ * Human-readable, path-safe display name. Unicode letters/digits are KEPT as-is
+ * (Russian file names must not degrade to underscores); only separators, control
+ * characters and disallowed punctuation become "_". Non-ASCII dots are replaced
+ * (U+2024 etc. must not spoof the ".mid"/".mp3" extension check). NFC first so
+ * precomposed and decomposed forms of the same name dedupe consistently.
+ */
+internal fun sanitizeFileName(displayName: String): String = java.text.Normalizer
+    .normalize(displayName, java.text.Normalizer.Form.NFC)
+    .substringAfterLast('/').substringAfterLast('\\')
+    .replace(Regex("[^\\p{L}\\p{N}._-]"), "_")
+    .trim('.').ifBlank { "asset" }.take(80)
+
 /** Apply only after validation succeeded; trigger and loop settings are retained. */
 fun applyImportedAsset(cell: SequencerCell, asset: PreparedSequencerAsset): SequencerCell = cell.copy(
     filePath = asset.file.absolutePath, assetType = asset.assetType, mode = MODE_FILE,
@@ -75,8 +88,7 @@ object SequencerAssetImporter {
         input.use { source ->
             val hint = resolveType(displayName, mimeType)
             if (!directory.exists() && !directory.mkdirs()) throw IllegalStateException("Unable to create asset directory")
-            val safeName = displayName.substringAfterLast('/').substringAfterLast('\\')
-                .replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.').ifBlank { "asset" }.take(80)
+            val safeName = sanitizeFileName(displayName)
             val extension = if (hint == ASSET_MP3) ".mp3" else ".mid"
             val stem = safeName.substringBeforeLast('.', safeName)
             var reserved: File? = null
