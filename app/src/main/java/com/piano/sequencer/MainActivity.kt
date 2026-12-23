@@ -1629,8 +1629,10 @@ class MainActivity : AppCompatActivity(), RuntimeDiagnosticsDelegate {
         svc.setMasterGain(prefs.getFloat("master_gain", 1.0f))
 
         // 2c. Audio mixer: a stored non-unity state activates the ladder;
-        // unity (or nothing stored) keeps the legacy bypass path.
-        if (!MixerPreferences.isUnity(prefs)) MixerPreferences.applyAll(prefs, svc)
+        //     unity (or nothing stored) keeps the legacy bypass path. The
+        //     loader sanitises a corrupted store — startup must never die on
+        //     preference data (ClassCastException crash, 23.12).
+        MixerPreferences.loadIntoEngine(this, svc)
 
         // 2a. Restore the MP3 PCM resident budget (MiB, 64–512, default 256).
         //     Applied before preloadAll (EngineBoot runs it right after this

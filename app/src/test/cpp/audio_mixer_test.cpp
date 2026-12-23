@@ -2,8 +2,10 @@
 #include "engine/AudioMixer.h"
 
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -188,7 +190,7 @@ int main() {
         assert(std::strlen(AudioMixer::groupLabel(8)) == 0);
     }
 
-    // ── Meters: held maximum, reset, per-channel isolation ──
+    // ── Meters: peak-hold with decay, reset, per-channel isolation ──
     {
         AudioMixer mixer;
         Fixture fx;
@@ -201,14 +203,39 @@ int main() {
         assert(close(mixer.getInstrumentPeak(16), 0.4f));
         assert(close(mixer.getGroupPeak(0), 0.9f));
         assert(close(mixer.getGroupPeak(1), 0.4f));
-        // A quieter follow-up block never lowers the held maximum.
+        // A quieter follow-up block never raises the peak and only lets the
+        // release begin: the meter stays near the held maximum.
         fx.clearBuffers();
         fx.ptrs[0][0] = 0.1f;
         mixer.process(fx.ptrs.data(), kChannels, fx.dst.data() + 1, kFrames);
-        assert(close(mixer.getInstrumentPeak(0), 0.9f));
+        const float held = mixer.getInstrumentPeak(0);
+        assert(held <= 0.9f && held > 0.8f);
+        // Silence decays the meter (peak-hold + release, not a frozen max):
+        // ~150 ms of wall clock against a ≈ -12 dB/s release.
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        mixer.process(fx.ptrs.data(), kChannels, fx.dst.data() + 1, kFrames);
+        const float decayed = mixer.getInstrumentPeak(0);
+        assert(decayed < held * 0.9f && decayed > 0.2f);
+        // A fresh peak snaps up instantly despite the running release.
+        fx.clearBuffers();
+        fx.ptrs[0][0] = 0.9f;
+        mixer.process(fx.ptrs.data(), kChannels, fx.dst.data() + 1, kFrames);
+        assert(mixer.getInstrumentPeak(0) > decayed);
         mixer.resetMeters();
         assert(mixer.getInstrumentPeak(0) == 0.0f);
         assert(mixer.getGroupPeak(0) == 0.0f);
+        // Below the audible floor the meter snaps to zero, not an endless
+        // asymptote.
+        fx.clearBuffers();
+        fx.ptrs[0][0] = 0.0002f;   // just above the 0.0001 floor
+        mixer.process(fx.ptrs.data(), kChannels, fx.dst.data() + 1, kFrames);
+        assert(mixer.getInstrumentPeak(0) > 0.0f);
+        fx.clearBuffers();
+        for (int i = 0; i < 8; ++i) {  // per-call release is capped at 50 ms
+            std::this_thread::sleep_for(std::chrono::milliseconds(60));
+            mixer.process(fx.ptrs.data(), kChannels, fx.dst.data() + 1, kFrames);
+        }
+        assert(mixer.getInstrumentPeak(0) == 0.0f);
         // A muted instrument reports a zero peak even with signal.
         fx.ptrs[0][0] = 0.7f;
         mixer.setInstrumentMute(0, true);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 
 // Three-level instrument mixer: master → group → instrument.
 //
@@ -79,11 +80,17 @@ public:
     void process(float* const* channelBuffers, int channelCount,
                  float* dst, int frames);
 
-    // Held maximums since the last resetMeters() (called at start of playback
-    // alongside Mixer::resetMeters): linear amplitude, ~0..1.
+    // Peak-hold maximums with a slow release, ~0..1: a new peak is taken
+    // instantly, silence decays to the floor. The UI polls them (Mixer screen
+    // at 500 ms). Call resetMeters() to clear them (playback (re)start).
     float getGroupPeak(int group) const;
     float getInstrumentPeak(int channel) const;
     void resetMeters();
+
+    // Apply the peak-hold release, once per audio block (audio thread only).
+    // A plain held maximum would freeze at the first transient until the next
+    // resetMeters(), and the UI cannot reach the audio loop to clear it.
+    void decayMeters();
 
 private:
     struct ChannelState {
@@ -108,4 +115,11 @@ private:
     std::atomic<bool> mMasterMute{false};
     ChannelState mChannels[kChannelCount];
     GroupState mGroups[kGroupCount];
+
+    // decayMeters() runs on the audio thread (which knows the sample rate),
+    // so the per-call release factor is derived there from the elapsed
+    // wall-clock time between decay runs. Audio-thread only.
+    uint64_t mMeterLastNs{0};
+    static constexpr double kMeterReleasePerSec = 4.0;  // ≈ -12 dB/s
+    static constexpr float kMeterFloor = 0.0001f;       // ≈ -80 dBFS
 };

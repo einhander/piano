@@ -1,5 +1,6 @@
 #include "AudioMixer.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 
@@ -98,6 +99,11 @@ bool AudioMixer::isBypass() const {
 
 void AudioMixer::process(float* const* channelBuffers, int channelCount,
                          float* dst, int frames) {
+    // Meters release once per audio block, before anything is taken. The UI
+    // never calls into the audio loop to clear them; without this decay the
+    // first transient of a performance would freeze every strip until the
+    // next resetMeters().
+    decayMeters();
     if (!dst || frames <= 0) return;
     const size_t floatCount = static_cast<size_t>(frames) * 2;
     for (size_t i = 0; i < floatCount; ++i) dst[i] = 0.0f;
@@ -141,7 +147,8 @@ void AudioMixer::process(float* const* channelBuffers, int channelCount,
             const float aPre = std::fabs(in) * instGain;
             if (aPre > peakPreGroup) peakPreGroup = aPre;
         }
-        // Held maximum until resetMeters() (Mixer/MasterBus meter rule).
+        // Peak-hold: decayMeters() decayed the atomics before this block, so
+        // taking the max here simply overwrites the decayed value.
         if (peak > mChannels[ch].peak.load(std::memory_order_relaxed)) {
             mChannels[ch].peak.store(peak, std::memory_order_relaxed);
         }
@@ -171,10 +178,39 @@ float AudioMixer::getInstrumentPeak(int channel) const {
 }
 
 void AudioMixer::resetMeters() {
+    mMeterLastNs = 0;
     for (int i = 0; i < kChannelCount; ++i) {
         mChannels[i].peak.store(0.0f, std::memory_order_relaxed);
     }
     for (int g = 0; g < kGroupCount; ++g) {
         mGroups[g].peak.store(0.0f, std::memory_order_relaxed);
+    }
+}
+
+void AudioMixer::decayMeters() {
+    const uint64_t nowNs = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+    // First block after reset/start: nothing has decayed yet.
+    if (mMeterLastNs == 0) { mMeterLastNs = nowNs; return; }
+    double dtSec = static_cast<double>(nowNs - mMeterLastNs) * 1e-9;
+    if (dtSec <= 0.0) return;
+    if (dtSec > 0.05) dtSec = 0.05;  // cap after stalls (device teardown): never a jump
+    mMeterLastNs = nowNs;
+
+    // Exponential release: factor = exp(-k * dt). Below the floor the meter
+    // snaps to zero so a silent strip reads "silent", not "-inf dB forever".
+    const float factor = static_cast<float>(
+        std::exp(-kMeterReleasePerSec * dtSec));
+    for (int i = 0; i < kChannelCount; ++i) {
+        float v = mChannels[i].peak.load(std::memory_order_relaxed) * factor;
+        if (v < kMeterFloor) v = 0.0f;
+        mChannels[i].peak.store(v, std::memory_order_relaxed);
+    }
+    for (int g = 0; g < kGroupCount; ++g) {
+        float v = mGroups[g].peak.load(std::memory_order_relaxed) * factor;
+        if (v < kMeterFloor) v = 0.0f;
+        mGroups[g].peak.store(v, std::memory_order_relaxed);
     }
 }
