@@ -50,6 +50,7 @@ Audio callback (C++)
     → Transport (frame-based time)
     → Sequencer (sample-accurate scheduling)
     → FluidSynth (MIDI synthesis)
+    → AudioMixer (per-instrument level, per-group master, shared master)
     → Mixer (per-track volume, pan, mute, solo)
     → MasterBus (limiter)
     → Oboe output
@@ -166,6 +167,22 @@ audio caller still supplies 16 buses and must be expanded before using this
 
 ### Mixer
 Per-track volume, pan, mute, solo. Equal-power panning.
+
+### AudioMixer (instrument mixer)
+Three-level instrument mixer between the synth channels and the legacy Mixer:
+shared master level [0,1], eight group masters (MIDI channels 16g..16g+15,
+Main = group 0) and 128 per-channel instrument levels, both [0,1.5], each
+with mute. Atomic parameters (UI-safe setters), applied by the audio thread
+at the block boundary; peak meters (per instrument/group, held maximums) are
+polled by the Mixer screen at 500 ms. While every level is unity and nothing
+is muted the engine keeps the original direct summation (bypass), so an
+untouched install is byte-identical to the pre-mixer path. The shared-FX
+return is summed in unscaled (send-effect semantics), the master fader rides
+it together with the dry signal. State persists in `piano_prefs`
+(`mix_master_level`, `mix_master_mute`, `mix_group_level_<0..7>`,
+`mix_group_mute_<0..7>`, `mix_inst_level_<0..127>`, `mix_inst_mute_<0..127>`)
+and is restored at startup only when non-unity (bypass otherwise). Host unit
+tests: `sh app/src/test/cpp/run_audio_mixer_tests.sh`.
 
 ### MasterBus
 Master volume, soft clipper/limiter, peak meter.

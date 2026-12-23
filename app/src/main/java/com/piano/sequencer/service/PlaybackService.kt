@@ -686,6 +686,33 @@ class PlaybackService : Service(), AudioManager.OnAudioFocusChangeListener {
 
     fun setMasterGain(gain: Float) = NativeEngineBridge.nativeSetMasterGain(gain)
 
+    // ── Audio mixer (master → group → instrument) ──
+    // Direct JNI passthroughs; per AGENTS.md invoke from a worker thread.
+    // The parameter writes are atomic, so they are safe on any thread.
+    fun setMixerMasterLevel(level: Float) = NativeEngineBridge.nativeSetMixerMasterLevel(level)
+    fun getMixerMasterLevel(): Float = NativeEngineBridge.nativeGetMixerMasterLevel()
+    fun setMixerMasterMute(mute: Boolean) = NativeEngineBridge.nativeSetMixerMasterMute(mute)
+    fun isMixerMasterMuted(): Boolean = NativeEngineBridge.nativeIsMixerMasterMuted()
+    fun setMixerInstrumentLevel(channel: Int, level: Float) =
+        NativeEngineBridge.nativeSetMixerInstrumentLevel(channel, level)
+    fun getMixerInstrumentLevel(channel: Int): Float =
+        NativeEngineBridge.nativeGetMixerInstrumentLevel(channel)
+    fun setMixerInstrumentMute(channel: Int, mute: Boolean) =
+        NativeEngineBridge.nativeSetMixerInstrumentMute(channel, mute)
+    fun isMixerInstrumentMuted(channel: Int): Boolean =
+        NativeEngineBridge.nativeIsMixerInstrumentMuted(channel)
+    fun setMixerGroupLevel(group: Int, level: Float) =
+        NativeEngineBridge.nativeSetMixerGroupLevel(group, level)
+    fun getMixerGroupLevel(group: Int): Float = NativeEngineBridge.nativeGetMixerGroupLevel(group)
+    fun setMixerGroupMute(group: Int, mute: Boolean) =
+        NativeEngineBridge.nativeSetMixerGroupMute(group, mute)
+    fun isMixerGroupMuted(group: Int): Boolean = NativeEngineBridge.nativeIsMixerGroupMuted(group)
+    fun isMixerBypassed(): Boolean = NativeEngineBridge.nativeIsMixerBypassed()
+    fun getMasterPeakMeter(): Float = NativeEngineBridge.nativeGetMasterPeakMeter()
+    fun getMixerGroupPeak(group: Int): Float = NativeEngineBridge.nativeGetMixerGroupPeak(group)
+    fun getMixerInstrumentPeak(channel: Int): Float =
+        NativeEngineBridge.nativeGetMixerInstrumentPeak(channel)
+
     fun getUnderrunCount(): Int = NativeEngineBridge.nativeGetUnderrunCount()
 
     fun setPolyphony(value: Int) = NativeEngineBridge.nativeSetPolyphony(value)

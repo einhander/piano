@@ -286,6 +286,26 @@ object NativeEngineBridge {
     external fun nativeSetTrackSolo(trackId: Int, solo: Boolean)
     external fun nativeGetTrackPeakMeter(trackId: Int): Float
 
+    // ── Audio mixer (master → group → instrument) ──
+    // Atomic parameters; safe from UI/worker threads. Levels are linear
+    // multipliers: master [0,1], group/instrument [0,1.5].
+    external fun nativeSetMixerMasterLevel(level: Float)
+    external fun nativeGetMixerMasterLevel(): Float
+    external fun nativeSetMixerMasterMute(mute: Boolean)
+    external fun nativeIsMixerMasterMuted(): Boolean
+    external fun nativeSetMixerInstrumentLevel(channel: Int, level: Float)
+    external fun nativeGetMixerInstrumentLevel(channel: Int): Float
+    external fun nativeSetMixerInstrumentMute(channel: Int, mute: Boolean)
+    external fun nativeIsMixerInstrumentMuted(channel: Int): Boolean
+    external fun nativeSetMixerGroupLevel(group: Int, level: Float)
+    external fun nativeGetMixerGroupLevel(group: Int): Float
+    external fun nativeSetMixerGroupMute(group: Int, mute: Boolean)
+    external fun nativeIsMixerGroupMuted(group: Int): Boolean
+    /** True while every level is unity and nothing is muted (legacy path). */
+    external fun nativeIsMixerBypassed(): Boolean
+    external fun nativeGetMixerGroupPeak(group: Int): Float
+    external fun nativeGetMixerInstrumentPeak(channel: Int): Float
+
     // Master bus controls
     external fun nativeSetMasterVolume(volume: Float)
     external fun nativeGetMasterPeakMeter(): Float

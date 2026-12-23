@@ -20,6 +20,7 @@
 #include "engine/ClipScheduler.h"
 #include "engine/Mixer.h"
 #include "engine/MasterBus.h"
+#include "engine/AudioMixerBus.h"
 #include "engine/LaunchQuantizer.h"
 #include "engine/MidiRecorder.h"
 #include "engine/MidiFilePlayer.h"
@@ -154,6 +155,27 @@ public:
     void setTrackMute(int trackId, bool mute);
     void setTrackSolo(int trackId, bool solo);
     float getTrackPeakMeter(int trackId) const;
+
+    // ── Audio mixer (master → group → instrument) ──
+    // Levels are linear multipliers: master [0,1], group and instrument
+    // [0,1.5]. All setters are atomic (UI/worker-safe); the audio callback
+    // applies them at the block boundary. When every level is unity and
+    // nothing is muted the engine keeps the legacy summation unchanged.
+    void setMixerMasterLevel(float level);
+    float getMixerMasterLevel() const;
+    void setMixerMasterMute(bool mute);
+    bool isMixerMasterMuted() const;
+    void setMixerInstrumentLevel(int channel, float level);
+    float getMixerInstrumentLevel(int channel) const;
+    void setMixerInstrumentMute(int channel, bool mute);
+    bool isMixerInstrumentMuted(int channel) const;
+    void setMixerGroupLevel(int group, float level);
+    float getMixerGroupLevel(int group) const;
+    void setMixerGroupMute(int group, bool mute);
+    bool isMixerGroupMuted(int group) const;
+    bool isMixerBypassed() const;
+    float getMixerGroupPeak(int group) const;
+    float getMixerInstrumentPeak(int channel) const;
 
     // Master bus controls
     void setMasterVolume(float volume);
@@ -450,6 +472,19 @@ private:
     // Mixer + MasterBus (audio mixing pipeline)
     Mixer mMixer;
     MasterBus mMasterBus;
+    // Three-level instrument mixer (master → group → instrument) applied at
+    // the synth-channel summation. mMixerBusUsable: prepare() budget hit at
+    // init; when false the callback keeps the legacy direct summation.
+    AudioMixerBus mMixerBus;
+    bool mMixerBusUsable = false;
+
+    // Sum synth channel buffers (window [offset, offset+frames)) into the
+    // track-0 buffer at the callback boundary: legacy direct summation while
+    // the mixer is bypassed, the instrument→group→master ladder otherwise
+    // (identical values at unity levels; shared-FX return stays unscaled by
+    // the ladder in both paths).
+    void sumSynthSegments(float* track0, const float* sharedReturn,
+                          int offset, int frames);
     // Fixed ring storage is part of the process-lifetime NativeEngine. Never
     // resize/reallocate it while Oboe callbacks can enter.
     Mp3AudioRecorder mAudioRecorder;

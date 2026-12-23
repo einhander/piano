@@ -99,6 +99,8 @@ add_library(native-lib SHARED
     engine/ClipScheduler.cpp
     engine/Mixer.cpp
     engine/MasterBus.cpp
+    engine/AudioMixer.cpp
+    engine/AudioMixerBus.cpp
     engine/LaunchQuantizer.cpp
     engine/NativeEngine.cpp
     engine/MidiFilePlayer.cpp

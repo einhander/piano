@@ -111,7 +111,7 @@ app/src/main/cpp/
     native_engine_jni.cpp        # JNI entry points (root, no jni/ subdir)
     CMakeLists.txt
     engine/   NativeEngine, Sequencer, SceneManager, ClipScheduler, LaunchQuantizer,
-              MidiRouter, MidiRecorder, Mixer, MasterBus
+              MidiRouter, MidiRecorder, Mixer, MasterBus, AudioMixer(+Bus)
     audio/    OboeOutput, AudioClipPlayer, AudioDecoderBridge, RingBuffer
     synth/    FluidSynthEngine
     midi/     MidiFileParser, MidiFileWriter

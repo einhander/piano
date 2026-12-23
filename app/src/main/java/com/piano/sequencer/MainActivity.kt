@@ -940,6 +940,12 @@ class MainActivity : AppCompatActivity(), RuntimeDiagnosticsDelegate {
                 if (allowAudioDiagnosticAction()) startActivity(Intent(this@MainActivity, EffectsActivity::class.java))
             }
         }
+        val mixerButton = Button(this).apply {
+            text = getString(R.string.mixer_title)
+            setOnClickListener {
+                if (allowAudioDiagnosticAction()) startActivity(Intent(this@MainActivity, MixerActivity::class.java))
+            }
+        }
         // Keep the original touch listeners and fields; only their parents change.
         val padRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1065,7 +1071,7 @@ class MainActivity : AppCompatActivity(), RuntimeDiagnosticsDelegate {
             it.minWidth = dp(48)
             it.setPadding(dp(8), dp(8), dp(8), dp(8))
         }
-        listOf(instrumentsButton, effectsButton, sequencerButton, multiChannelButton).forEach {
+        listOf(instrumentsButton, mixerButton, effectsButton, sequencerButton, multiChannelButton).forEach {
             com.piano.sequencer.ui.UiControlStyle.apply(it, tonal = true)
         }
         listOf(projectsButton, settingsButton, aboutButton, midiDeviceButton,
@@ -1092,8 +1098,8 @@ class MainActivity : AppCompatActivity(), RuntimeDiagnosticsDelegate {
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
         }
         layout.addView(statusCard)
-        layout.addView(row(instrumentsButton, effectsButton))
-        layout.addView(row(sequencerButton, multiChannelButton))
+        layout.addView(row(instrumentsButton, mixerButton))
+        layout.addView(row(effectsButton, sequencerButton, multiChannelButton))
         layout.addView(heading(R.string.ui_test_notes))
         layout.addView(padRow)
         layout.addView(View(this).apply { setBackgroundColor(getColor(R.color.ui_outline)) },
@@ -1621,6 +1627,10 @@ class MainActivity : AppCompatActivity(), RuntimeDiagnosticsDelegate {
         // 2. Restore polyphony + master gain.
         svc.setPolyphony(prefs.getInt("polyphony", 64).coerceIn(1, 2048))
         svc.setMasterGain(prefs.getFloat("master_gain", 1.0f))
+
+        // 2c. Audio mixer: a stored non-unity state activates the ladder;
+        // unity (or nothing stored) keeps the legacy bypass path.
+        if (!MixerPreferences.isUnity(prefs)) MixerPreferences.applyAll(prefs, svc)
 
         // 2a. Restore the MP3 PCM resident budget (MiB, 64–512, default 256).
         //     Applied before preloadAll (EngineBoot runs it right after this

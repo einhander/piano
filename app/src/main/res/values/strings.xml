@@ -159,6 +159,13 @@
     <string name="ui_about">About / App Log</string>
     <string name="ui_settings">Settings</string>
     <string name="ui_exit">Exit</string>
+    <string name="mixer_title">Mixer</string>
+    <string name="mixer_hint">Levels apply live. Everything at 100% keeps the original signal path.</string>
+    <string name="mixer_master">Master</string>
+    <string name="mixer_groups">Instrument groups</string>
+    <string name="mixer_main_instruments">Instruments (channels 1–16)</string>
+    <string name="mixer_status_bypassed">Mixer inactive — unity levels</string>
+    <string name="mixer_status_active">Mixer active</string>
     <string name="ui_panic">PANIC</string>
     <string name="ui_note_c4">C4 (60)</string>
     <string name="ui_note_d4">D4 (62)</string>

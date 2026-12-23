@@ -56,6 +56,11 @@
             android:parentActivityName=".MainActivity"
             android:label="@string/sequencer_title" />
 
+        <activity
+            android:name=".MixerActivity"
+            android:parentActivityName=".MainActivity"
+            android:label="@string/mixer_title" />
+
         <service
             android:name=".service.PlaybackService"
             android:exported="false"

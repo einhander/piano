@@ -984,6 +984,121 @@ Java_com_piano_sequencer_NativeEngineBridge_nativeGetTrackPeakMeter(
     return 0.0f;
 }
 
+// ── Audio mixer (master → group → instrument) ──
+// All setters are atomic; callable from UI/worker threads (JNI itself must
+// not run on the audio thread — it never does from Kotlin).
+JNIEXPORT void JNICALL
+Java_com_piano_sequencer_NativeEngineBridge_nativeSetMixerMasterLevel(
+    JNIEnv*, jclass, jfloat level) {
+    NativeEngine* inst = NativeEngine::getInstance();
+    if (inst) inst->setMixerMasterLevel(static_cast<float>(level));
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_piano_sequencer_NativeEngineBridge_nativeGetMixerMasterLevel(JNIEnv*, jclass) {
+    NativeEngine* inst = NativeEngine::getInstance();
+    if (inst) return static_cast<jfloat>(inst->getMixerMasterLevel());
+    return 1.0f;
+}
+
+JNIEXPORT void JNICALL
+Java_com_piano_sequencer_NativeEngineBridge_nativeSetMixerMasterMute(
+    JNIEnv*, jclass, jboolean mute) {
+    NativeEngine* inst = NativeEngine::getInstance();
+    if (inst) inst->setMixerMasterMute(mute != 0);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_piano_sequencer_NativeEngineBridge_nativeIsMixerMasterMuted(JNIEnv*, jclass) {
+    NativeEngine* inst = NativeEngine::getInstance();
+    if (inst) return inst->isMixerMasterMuted() ? JNI_TRUE : JNI_FALSE;
+    return JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_piano_sequencer_NativeEngineBridge_nativeSetMixerInstrumentLevel(
+    JNIEnv*, jclass, jint channel, jfloat level) {
+    NativeEngine* inst = NativeEngine::getInstance();
+    if (inst) inst->setMixerInstrumentLevel(static_cast<int>(channel),
+                                            static_cast<float>(level));
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_piano_sequencer_NativeEngineBridge_nativeGetMixerInstrumentLevel(
+    JNIEnv*, jclass, jint channel) {
+    NativeEngine* inst = NativeEngine::getInstance();
+    if (inst) return static_cast<jfloat>(inst->getMixerInstrumentLevel(static_cast<int>(channel)));
+    return 1.0f;
+}
+
+JNIEXPORT void JNICALL
+Java_com_piano_sequencer_NativeEngineBridge_nativeSetMixerInstrumentMute(
+    JNIEnv*, jclass, jint channel, jboolean mute) {
+    NativeEngine* inst = NativeEngine::getInstance();
+    if (inst) inst->setMixerInstrumentMute(static_cast<int>(channel), mute != 0);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_piano_sequencer_NativeEngineBridge_nativeIsMixerInstrumentMuted(
+    JNIEnv*, jclass, jint channel) {
+    NativeEngine* inst = NativeEngine::getInstance();
+    if (inst) return inst->isMixerInstrumentMuted(static_cast<int>(channel)) ? JNI_TRUE : JNI_FALSE;
+    return JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_piano_sequencer_NativeEngineBridge_nativeSetMixerGroupLevel(
+    JNIEnv*, jclass, jint group, jfloat level) {
+    NativeEngine* inst = NativeEngine::getInstance();
+    if (inst) inst->setMixerGroupLevel(static_cast<int>(group), static_cast<float>(level));
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_piano_sequencer_NativeEngineBridge_nativeGetMixerGroupLevel(
+    JNIEnv*, jclass, jint group) {
+    NativeEngine* inst = NativeEngine::getInstance();
+    if (inst) return static_cast<jfloat>(inst->getMixerGroupLevel(static_cast<int>(group)));
+    return 1.0f;
+}
+
+JNIEXPORT void JNICALL
+Java_com_piano_sequencer_NativeEngineBridge_nativeSetMixerGroupMute(
+    JNIEnv*, jclass, jint group, jboolean mute) {
+    NativeEngine* inst = NativeEngine::getInstance();
+    if (inst) inst->setMixerGroupMute(static_cast<int>(group), mute != 0);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_piano_sequencer_NativeEngineBridge_nativeIsMixerGroupMuted(
+    JNIEnv*, jclass, jint group) {
+    NativeEngine* inst = NativeEngine::getInstance();
+    if (inst) return inst->isMixerGroupMuted(static_cast<int>(group)) ? JNI_TRUE : JNI_FALSE;
+    return JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_piano_sequencer_NativeEngineBridge_nativeIsMixerBypassed(JNIEnv*, jclass) {
+    NativeEngine* inst = NativeEngine::getInstance();
+    if (inst) return inst->isMixerBypassed() ? JNI_TRUE : JNI_FALSE;
+    return JNI_TRUE;
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_piano_sequencer_NativeEngineBridge_nativeGetMixerGroupPeak(
+    JNIEnv*, jclass, jint group) {
+    NativeEngine* inst = NativeEngine::getInstance();
+    if (inst) return static_cast<jfloat>(inst->getMixerGroupPeak(static_cast<int>(group)));
+    return 0.0f;
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_piano_sequencer_NativeEngineBridge_nativeGetMixerInstrumentPeak(
+    JNIEnv*, jclass, jint channel) {
+    NativeEngine* inst = NativeEngine::getInstance();
+    if (inst) return static_cast<jfloat>(inst->getMixerInstrumentPeak(static_cast<int>(channel)));
+    return 0.0f;
+}
+
 // Master bus controls
 JNIEXPORT void JNICALL
 Java_com_piano_sequencer_NativeEngineBridge_nativeSetMasterVolume(

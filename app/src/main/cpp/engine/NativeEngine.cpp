@@ -137,6 +137,14 @@ bool NativeEngine::init(int sampleRate, int bufferSize) {
     for (int ch = 0; ch < piano::kInstrumentChannelCount; ++ch)
         mSynthChannelPtrs[ch] = mSynthChannelBuffers.data() + static_cast<size_t>(ch) * mMaxSynthFrames * 2;
 
+    // Three-level instrument mixer (master → group → instrument). The ladder
+    // replaces the direct summation into Mixer track 0 once ANY level is set
+    // (isMixerBypass() == false); while bypassed the legacy path below stays
+    // byte-identical. If the scratch cannot be allocated the mixer stays
+    // permanently disabled (mMixerBusUsable == false) and the legacy path is
+    // the only path — the audio behaviour never depends on the mixer.
+    mMixerBusUsable = mMixerBus.prepare(mMaxSynthFrames);
+
     // Prepare the master effect chain scratch buffers at the same max as
     // Mixer/MasterBus (plan Phase 7). The LSP bundle is NOT loaded here — it
     // is loaded lazily by loadMasterEffectBundle() (called from the
@@ -837,12 +845,7 @@ void NativeEngine::onAudioFrame(float* output, int numFrames) {
                     mInstrumentDelays.process(delayBuses, eventOffset - offset, mTransport.bpmMicros / 1000000.0);
                 });
                 measureStageCpu(stageCpuNs[3], [&] {
-                    for (int f = offset; f < eventOffset; ++f)
-                        for (int ch = 0; ch < piano::kInstrumentChannelCount; ++ch) {
-                            track0[f * 2] += mSynthChannelPtrs[ch][f * 2];
-                            track0[f * 2 + 1] += mSynthChannelPtrs[ch][f * 2 + 1];
-                        }
-                    addSharedFxReturn(track0, sharedReturn, offset, eventOffset - offset);
+                    sumSynthSegments(track0, sharedReturn, offset, eventOffset - offset);
                 });
             }
             mSynth->processOneMidi(mSequencerStaging[i].message);
@@ -859,12 +862,7 @@ void NativeEngine::onAudioFrame(float* output, int numFrames) {
                 mInstrumentDelays.process(delayBuses, safeFrames - offset, mTransport.bpmMicros / 1000000.0);
             });
             measureStageCpu(stageCpuNs[3], [&] {
-                for (int f = offset; f < safeFrames; ++f)
-                    for (int ch = 0; ch < piano::kInstrumentChannelCount; ++ch) {
-                        track0[f * 2] += mSynthChannelPtrs[ch][f * 2];
-                        track0[f * 2 + 1] += mSynthChannelPtrs[ch][f * 2 + 1];
-                    }
-                addSharedFxReturn(track0, sharedReturn, offset, safeFrames - offset);
+                sumSynthSegments(track0, sharedReturn, offset, safeFrames - offset);
             });
         }
 
@@ -891,6 +889,7 @@ void NativeEngine::onAudioFrame(float* output, int numFrames) {
 
     // Reset meters at start of playback
     mMixer.resetMeters();
+    mMixerBus.mixer().resetMeters();
 
     // Mix all tracks through Mixer into stereo output
     measureStageCpu(stageCpuNs[4], [&] { mMixer.mix(output, safeFrames); });
@@ -1078,6 +1077,88 @@ void NativeEngine::setTrackSolo(int trackId, bool solo) {
 
 float NativeEngine::getTrackPeakMeter(int trackId) const {
     return mMixer.getPeakMeter(trackId);
+}
+
+// ── Audio mixer (master → group → instrument) ──
+
+void NativeEngine::sumSynthSegments(float* track0, const float* sharedReturn,
+                                    int offset, int frames) {
+    if (mMixerBusUsable && !mMixerBus.mixer().isBypass()) {
+        // Ladder path. mSynthSegmentPtrs already view the segment window
+        // [offset, offset+frames) (filled by the caller before rendering),
+        // so the frame indexing matches the legacy loop one-to-one.
+        mMixerBus.sumSegments(mSynthSegmentPtrs, piano::kInstrumentChannelCount,
+                              track0, offset, frames, sharedReturn);
+        return;
+    }
+    // Legacy direct summation (mixer bypassed or scratch unavailable):
+    // byte-identical to the pre-mixer path.
+    for (int f = offset; f < offset + frames; ++f)
+        for (int ch = 0; ch < piano::kInstrumentChannelCount; ++ch) {
+            track0[f * 2] += mSynthChannelPtrs[ch][f * 2];
+            track0[f * 2 + 1] += mSynthChannelPtrs[ch][f * 2 + 1];
+        }
+    addSharedFxReturn(track0, sharedReturn, offset, frames);
+}
+
+void NativeEngine::setMixerMasterLevel(float level) {
+    mMixerBus.mixer().setMasterLevel(level);
+}
+
+float NativeEngine::getMixerMasterLevel() const {
+    return mMixerBus.mixer().getMasterLevel();
+}
+
+void NativeEngine::setMixerMasterMute(bool mute) {
+    mMixerBus.mixer().setMasterMute(mute);
+}
+
+bool NativeEngine::isMixerMasterMuted() const {
+    return mMixerBus.mixer().isMasterMuted();
+}
+
+void NativeEngine::setMixerInstrumentLevel(int channel, float level) {
+    mMixerBus.mixer().setInstrumentLevel(channel, level);
+}
+
+float NativeEngine::getMixerInstrumentLevel(int channel) const {
+    return mMixerBus.mixer().getInstrumentLevel(channel);
+}
+
+void NativeEngine::setMixerInstrumentMute(int channel, bool mute) {
+    mMixerBus.mixer().setInstrumentMute(channel, mute);
+}
+
+bool NativeEngine::isMixerInstrumentMuted(int channel) const {
+    return mMixerBus.mixer().isInstrumentMuted(channel);
+}
+
+void NativeEngine::setMixerGroupLevel(int group, float level) {
+    mMixerBus.mixer().setGroupLevel(group, level);
+}
+
+float NativeEngine::getMixerGroupLevel(int group) const {
+    return mMixerBus.mixer().getGroupLevel(group);
+}
+
+void NativeEngine::setMixerGroupMute(int group, bool mute) {
+    mMixerBus.mixer().setGroupMute(group, mute);
+}
+
+bool NativeEngine::isMixerGroupMuted(int group) const {
+    return mMixerBus.mixer().isGroupMuted(group);
+}
+
+bool NativeEngine::isMixerBypassed() const {
+    return !mMixerBusUsable || mMixerBus.mixer().isBypass();
+}
+
+float NativeEngine::getMixerGroupPeak(int group) const {
+    return mMixerBus.mixer().getGroupPeak(group);
+}
+
+float NativeEngine::getMixerInstrumentPeak(int channel) const {
+    return mMixerBus.mixer().getInstrumentPeak(channel);
 }
 
 void NativeEngine::setMasterVolume(float volume) {
