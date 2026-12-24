@@ -37,11 +37,11 @@ import java.util.concurrent.TimeUnit
  * one file set, titled with the file's own name. Channels the file does not
  * use are hidden, and their stored settings are purged (MixerPreferences.
  * purgeUnused) at every recompute, so a recycled channel base never inherits
- * a previous file's mix. The Main section shows channels that sequencer
- * cells route onto it, plus ones the user picked (persisted in "mixer_ui");
- * ✕ hides a channel and keeps its settings, a picker brings unused Main
- * channels back, and a file section's hidden-used channels return through
- * "Show hidden" after a reload (import/delete re-runs the purge too, see
+ * a previous file's mix. The Main section always shows its full 16-channel
+ * set (the built-in instruments, mirroring the Instruments screen); ✕ hides
+ * a channel and keeps its settings, the picker brings hidden ones back, and
+ * a file section's hidden-used channels return through "Show hidden" after
+ * a reload (import/delete re-runs the purge too, see
  * SequencerActivity.refreshMixerAfterCellChange).
  *
  * Rendering discipline (learned the hard way on-device, 24.12): the two cuts
@@ -321,7 +321,7 @@ class MixerActivity : AppCompatActivity() {
             minWidth = dp(40); minHeight = 0
             setPadding(dp(8), dp(2), dp(8), dp(2))
             setOnClickListener {
-                if (s.used.contains(ch)) hidden.add(ch) else picked.remove(ch)
+                if (!s.fileSet || s.used.contains(ch)) hidden.add(ch) else picked.remove(ch)
                 persistUiSets()
                 buildRows()
                 toast(getString(R.string.mixer_channel_hidden, ch + 1))
@@ -364,9 +364,9 @@ class MixerActivity : AppCompatActivity() {
             .show()
     }
 
-    /** Main channels not currently shown (unused, and unused-but-hidden ones are back through ✕-undo instead). */
+    /** Main channels not currently shown: after the full-set policy that is exactly the hidden ones. */
     private fun visibleCandidateChannels(s: MixerSection): List<Int> =
-        (0..15).filter { !s.used.contains(it) && !picked.contains(it) }
+        (0..15).filter { hidden.contains(it) }
 
     // ── Row shapes, proven on-device by release 164b1e4 ──
 

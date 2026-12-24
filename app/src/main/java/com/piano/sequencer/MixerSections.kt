@@ -13,11 +13,15 @@ import java.io.File
  * the engine maps channels to groups by /16, so a 16-aligned file set can
  * never straddle two groups) plus the channels worth showing.
  *
- * Main section (group 0): channels 0..15 used by sequencer cells that route
- * to MAIN (no file instrument set, or an unknown one, or a CHORD cell) — plus
- * whatever the user added by hand (persisted extras). A file set assigned to a
- * cell owns its group exclusively (the Instruments-screen set model), so
- * anything the file uses never leaks into the Main section.
+ * Main section (group 0): always shows its full 16-channel set (channels
+ * 0..15, the built-in instruments) — the Instruments screen treats Main as a
+ * permanent set and the user expects its channels visible there too; a card
+ * that can go empty after a file steals its only routing looks broken. Cells
+ * that route to MAIN are still tracked in [MixerSection.used] (purge and
+ * labels), and ✕ hides a Main channel while keeping its settings (picker
+ * brings it back). A file set assigned to a cell owns its group exclusively
+ * (the Instruments-screen set model), so anything the file uses never leaks
+ * into the Main section.
  *
  * File sections: one per file set still referenced by a content-bearing cell.
  * Channels shown = the channels the file actually plays (parsed note events);
@@ -97,9 +101,9 @@ object MixerSections {
         }
     }
 
-    /** Channels to paint for a section. Main = policy-used + user-picked; file = used, or full range when unparseable. */
+    /** Channels to paint for a section. Main = always the full set (plus picked, minus hidden in the UI); file = used, or full range when unparseable. */
     fun displayChannels(section: MixerSection, picked: Set<Int>): Set<Int> = when {
-        !section.fileSet -> section.used + picked.filter { it in section.fullRange }
+        !section.fileSet -> section.fullRange + picked.filter { it in section.fullRange }
         section.used.isNotEmpty() -> section.used
         else -> section.fullRange
     }

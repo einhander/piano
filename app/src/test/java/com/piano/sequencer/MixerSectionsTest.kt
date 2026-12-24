@@ -72,10 +72,15 @@ class MixerSectionsTest {
         assertEquals(0, s[0].group)
     }
 
-    @Test fun mainSectionShowsPolicyUsedPlusPickedOnly() {
+    @Test fun mainSectionAlwaysShowsFullSetPlusPicked() {
         val main = MixerSection(0, "Main", false, used = setOf(0, 3), fullRange = (0..15).toSet())
         val file = MixerSection(1, "x.mid instruments", true, used = setOf(17), fullRange = (16 until 32).toSet())
-        assertEquals(setOf(0, 3, 7), MixerSections.displayChannels(main, picked = setOf(7, 40)))
+        // Main is the built-in 16-channel set: always painted in full, even when
+        // its channels are routed elsewhere or nowhere (owner report 24.12:
+        // "В главной группе не показываются каналы").
+        assertEquals((0..15).toSet(), MixerSections.displayChannels(main, picked = setOf(7, 40)))
+        val mainEmpty = MixerSection(0, "Main", false, used = emptySet(), fullRange = (0..15).toSet())
+        assertEquals((0..15).toSet(), MixerSections.displayChannels(mainEmpty, picked = emptySet()))
         assertEquals(setOf(17), MixerSections.displayChannels(file, picked = setOf(20)))
         // Unparseable file (used empty): fall back to the whole range.
         val blank = MixerSection(2, "?", true, used = emptySet(), fullRange = (32 until 48).toSet())
@@ -86,8 +91,10 @@ class MixerSectionsTest {
         val main = MixerSection(0, "Main", false, used = setOf(0), fullRange = (0..15).toSet())
         val file = MixerSection(3, "A", true, used = setOf(48, 50), fullRange = (48 until 64).toSet())
         val sections = listOf(main, file)
+        // Main displays its full set, so its whole 0..15 range survives the purge;
+        // the file section keeps exactly its note channels.
         val keep = MixerSections.keepChannels(sections, picked = setOf(5))
-        assertEquals(setOf(0, 5, 48, 50), keep)
+        assertEquals((0..15).toSet() + setOf(48, 50), keep)
         assertEquals(setOf(0, 3), MixerSections.keepGroups(sections))
     }
 
