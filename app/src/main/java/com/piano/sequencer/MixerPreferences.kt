@@ -8,11 +8,11 @@ import com.piano.sequencer.service.PlaybackService
  * Persistence for the three-level audio mixer (master → group → instrument).
  *
  * Keys live in the shared "piano_prefs" store:
- *  - `mix_master_level`      Float [0,1]      (default 1.0)
+ *  - `mix_master_level`      Float [0,1.1]    (default 1.0)
  *  - `mix_master_mute`       Boolean          (default false)
- *  - `mix_group_level_<0..7>`  Float [0,1.5]  (default 1.0)
+ *  - `mix_group_level_<0..7>`  Float [0,1.1]  (default 1.0)
  *  - `mix_group_mute_<0..7>`   Boolean        (default false)
- *  - `mix_inst_level_<0..127>` Float [0,1.5]  (default 1.0)
+ *  - `mix_inst_level_<0..127>` Float [0,1.1]  (default 1.0)
  *  - `mix_inst_mute_<0..127>`  Boolean        (default false)
  *
  * Every key carries its role in its own name segment (`level_` / `mute_`).
@@ -35,9 +35,9 @@ import com.piano.sequencer.service.PlaybackService
  */
 object MixerPreferences {
     const val MASTER_MIN = 0f
-    const val MASTER_MAX = 1f
+    const val MASTER_MAX = 1.1f
     const val LEVEL_MIN = 0f
-    const val LEVEL_MAX = 1.5f
+    const val LEVEL_MAX = 1.1f
     const val GROUP_COUNT = 8
     const val CHANNEL_COUNT = 128
 

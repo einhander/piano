@@ -36,24 +36,27 @@ class AudioMixer {
 public:
     static constexpr int kChannelCount = 128;   // piano::kInstrumentChannelCount
     static constexpr int kGroupCount = 8;       // channels 16g..16g+15 → group g
-    static constexpr float kMaxMasterLevel = 1.0f;
-    static constexpr float kMaxGroupLevel = 1.5f;
-    static constexpr float kMaxInstrumentLevel = 1.5f;
+    // Owner contract (24.12): every fader tops out at 110% and defaults to
+    // unity (1.0).
+    static constexpr float kMaxMasterLevel = 1.1f;
+    static constexpr float kMaxGroupLevel = 1.1f;
+    static constexpr float kMaxInstrumentLevel = 1.1f;
 
-    // Shared master level, clamped to [0, 1] (same span as the old MasterBus
-    // volume; the tanh soft clip after it keeps >1 unnecessary).
+    // Shared master level, clamped to [0, 1.1]. Past 1.0 the downstream tanh
+    // soft clip absorbs the extra level by squaring off peaks: boost trades
+    // headroom for loudness, bounded at 110% by owner request.
     void setMasterLevel(float level);
     float getMasterLevel() const;
     void setMasterMute(bool mute);
     bool isMasterMuted() const;
 
-    // Instrument level (per MIDI channel), clamped to [0, 1.5].
+    // Instrument level (per MIDI channel), clamped to [0, 1.1].
     void setInstrumentLevel(int channel, float level);
     float getInstrumentLevel(int channel) const;
     void setInstrumentMute(int channel, bool mute);
     bool isInstrumentMuted(int channel) const;
 
-    // Group master (0..7), clamped to [0, 1.5]. Muting a group silences all
+    // Group master (0..7), clamped to [0, 1.1]. Muting a group silences all
     // 16 of its channels; the meter of a muted target reads zero.
     void setGroupLevel(int group, float level);
     float getGroupLevel(int group) const;

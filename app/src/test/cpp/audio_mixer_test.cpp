@@ -164,6 +164,12 @@ int main() {
         assert(close(mixer.getInstrumentLevel(7), AudioMixer::kMaxInstrumentLevel));
         mixer.setInstrumentLevel(7, std::nanf(""));
         assert(close(mixer.getInstrumentLevel(7), AudioMixer::kMaxInstrumentLevel));
+        // Owner contract (24.12): the master shares the 110% ceiling too.
+        static_assert(AudioMixer::kMaxMasterLevel == 1.1f, "master ceiling is 110%");
+        mixer.setMasterLevel(-2.0f);
+        assert(mixer.getMasterLevel() == 0.0f);
+        mixer.setMasterLevel(99.0f);
+        assert(close(mixer.getMasterLevel(), AudioMixer::kMaxMasterLevel));
         mixer.setGroupLevel(2, -1.0f);
         assert(mixer.getGroupLevel(2) == 0.0f);
         mixer.setGroupLevel(2, 50.0f);

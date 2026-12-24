@@ -56,6 +56,13 @@ import java.util.concurrent.TimeUnit
  * readout(TextView, weight) + buttons(wrap). No weighted TextView label,
  * no custom-View meter.
  *
+ * Compact pass (24.12, owner: "не компактно, кнопки плохо обозначены"):
+ * each channel is two rows — the channel name lives in the fader-row
+ * caption (one line, capped width, ellipsized; a wrap caption never takes
+ * zero width, the failure class was width-0 + weight) — and every action
+ * button (Mute/✕/Add/Show hidden) carries an outlined GradientDrawable
+ * background, a paint attribute only, so measurement cannot regress.
+ *
  * Meters are dBFS readouts polled from the engine at 500 ms; the engine
  * peak-holds them with a fixed release, so the numbers fall back on their
  * own. JNI calls run on the screen's worker thread per AGENTS.md; the UI
@@ -68,6 +75,12 @@ class MixerActivity : AppCompatActivity() {
         const val TAG_MASTER = 0
         const val TAG_GROUP_BASE = 1000      // group g → 1000+g
         const val TAG_CHANNEL_BASE = 10000   // channel ch → 10000+ch
+        // Fader mapping: progress is per-mille (1000 = 100% = the unity
+        // default), the track tops out at 110% (owner 24.12). Divisor and
+        // track max are deliberately separate: with max == divisor the
+        // thumb's right end was already 100% and 110% was unreachable.
+        const val LEVEL_SEEKBAR_UNIT = 1000
+        const val LEVEL_SEEKBAR_MAX = 1100
     }
 
     private val prefs by lazy { getSharedPreferences("piano_prefs", Context.MODE_PRIVATE) }
@@ -136,7 +149,7 @@ class MixerActivity : AppCompatActivity() {
         val scroll = android.widget.ScrollView(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(8), dp(8), dp(32))
+            setPadding(dp(8), dp(6), dp(8), dp(24))
         }
         statusText = TextView(this).apply {
             text = getString(R.string.mixer_hint)
@@ -150,10 +163,10 @@ class MixerActivity : AppCompatActivity() {
         masterRows.add(heading(getString(R.string.mixer_master)))
         masterLevelLabel = levelLabel(MixerPreferences.readMasterLevel(prefs))
         masterRows.add(levelRow(
-            getString(R.string.mixer_master),
+            "",
             read = { MixerPreferences.readMasterLevel(prefs) },
             write = { v -> MixerPreferences.saveMasterLevel(prefs, v); service?.setMixerMasterLevel(v) },
-            max = 1000, labelView = masterLevelLabel))
+            max = LEVEL_SEEKBAR_MAX, labelView = masterLevelLabel))
         masterMeter = meterLabel()
         masterMuteBtn = muteButton(TAG_MASTER)
         masterRows.add(readoutAndMute(masterMeter, masterMuteBtn))
@@ -262,7 +275,7 @@ class MixerActivity : AppCompatActivity() {
             getString(R.string.mixer_group_fader_caption),
             read = { MixerPreferences.readGroupLevel(prefs, s.group) },
             write = { v -> MixerPreferences.saveGroupLevel(prefs, s.group, v); service?.setMixerGroupLevel(s.group, v) },
-            max = 1500, labelView = grpPct))
+            max = LEVEL_SEEKBAR_MAX, labelView = grpPct))
         val grpMeter = meterLabel()
         val grpMute = muteButton(TAG_GROUP_BASE + s.group)
         meterLabels[TAG_GROUP_BASE + s.group] = grpMeter
@@ -277,8 +290,9 @@ class MixerActivity : AppCompatActivity() {
             text = getString(R.string.mixer_show_hidden, hiddenUsed)
             isAllCaps = false
             textSize = 12f
-            minWidth = 0; minHeight = 0
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            minWidth = 0; minHeight = dp(32)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = outlined(false)
             setOnClickListener {
                 s.used.forEach { hidden.remove(it) }
                 persistUiSets()
@@ -293,21 +307,20 @@ class MixerActivity : AppCompatActivity() {
     private fun sectionTitle(s: MixerSection): String =
         if (s.fileSet) s.label.removeSuffix(" instruments") else s.label
 
-    /** Channel strip: name header, fader row, readout/mute row + ✕ (hide keeps settings). */
+    /** Channel strip, two rows: fader with the name in the caption, then readout + Mute + ✕. */
     private fun channelRows(s: MixerSection, ch: Int): List<View> {
         val rows = ArrayList<View>()
-        rows.add(subheading(channelLabel(s, ch)))
 
         val pct = levelLabel(MixerPreferences.readInstrumentLevel(prefs, ch))
         levelLabels[TAG_CHANNEL_BASE + ch] = pct
         rows.add(levelRow(
-            getString(R.string.multi_channel, ch + 1),
+            channelLabel(s, ch),
             read = { MixerPreferences.readInstrumentLevel(prefs, ch) },
             write = { v ->
                 MixerPreferences.saveInstrumentLevel(prefs, ch, v)
                 service?.setMixerInstrumentLevel(ch, v)
             },
-            max = 1500, labelView = pct))
+            max = LEVEL_SEEKBAR_MAX, labelView = pct))
 
         val meter = meterLabel()
         val mute = muteButton(TAG_CHANNEL_BASE + ch)
@@ -318,8 +331,9 @@ class MixerActivity : AppCompatActivity() {
             text = "\u2715"   // ✕ — hide this channel (settings are kept)
             contentDescription = getString(R.string.mixer_channel_hide_desc, ch + 1)
             textSize = 12f
-            minWidth = dp(40); minHeight = 0
-            setPadding(dp(8), dp(2), dp(8), dp(2))
+            minWidth = dp(36); minHeight = dp(32)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            background = outlined(false)
             setOnClickListener {
                 if (!s.fileSet || s.used.contains(ch)) hidden.add(ch) else picked.remove(ch)
                 persistUiSets()
@@ -336,8 +350,9 @@ class MixerActivity : AppCompatActivity() {
         text = getString(R.string.mixer_channel_add)
         isAllCaps = false
         textSize = 12f
-        minWidth = 0; minHeight = 0
-        setPadding(dp(10), dp(6), dp(10), dp(6))
+        minWidth = 0; minHeight = dp(32)
+        setPadding(dp(12), dp(6), dp(12), dp(6))
+        background = outlined(false)
         setOnClickListener { showAddChannelDialog(s) }
     }
 
@@ -371,23 +386,27 @@ class MixerActivity : AppCompatActivity() {
     // ── Row shapes, proven on-device by release 164b1e4 ──
 
     private fun levelRow(caption: String, read: () -> Float, write: (Float) -> Unit,
-                         max: Int, labelView: TextView): View {
+                         max: Int, labelView: TextView,
+                         div: Int = LEVEL_SEEKBAR_UNIT): View {
         val cap = TextView(this).apply {
             text = caption
             textSize = 12f
             gravity = Gravity.CENTER_VERTICAL
-            minWidth = dp(64)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            if (caption.isEmpty()) minWidth = 0
+            else { minWidth = dp(48); maxWidth = dp(150) }
         }
         val fader = SeekBar(this).apply {
             this.max = max
-            progress = (read() * max).toInt().coerceIn(0, max)
+            progress = (read() * div).toInt().coerceIn(0, max)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                    labelView.text = levelText(progress.toFloat() / max)
+                    labelView.text = levelText(progress.toFloat() / div)
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
                 override fun onStopTrackingTouch(sb: SeekBar?) {
-                    val level = (sb?.progress ?: 0).toFloat() / max
+                    val level = (sb?.progress ?: 0).toFloat() / div
                     write(level)
                     labelView.text = levelText(level)
                 }
@@ -433,10 +452,25 @@ class MixerActivity : AppCompatActivity() {
         text = muteLabel(muteState(tag))
         contentDescription = null
         textSize = 11f
-        minWidth = dp(56); minHeight = 0
-        setPadding(dp(8), dp(4), dp(8), dp(4))
+        minWidth = dp(56); minHeight = dp(32)
+        setPadding(dp(10), dp(4), dp(10), dp(4))
+        background = outlined(muteState(tag))
         setOnClickListener { toggleMute(tag) }
     }
+
+    /**
+     * Outlined action-button background: 1dp ui_primary stroke on a rounded
+     * rect, filled ui_selected when the action is engaged (mute on). Paint
+     * only — a background never participates in measurement, so this cannot
+     * reopen the width-0 weighted-label failure class of 24.12.
+     */
+    private fun outlined(pressed: Boolean): android.graphics.drawable.GradientDrawable =
+        android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = dp(8).toFloat()
+            setStroke(dp(1), getColor(R.color.ui_primary))
+            setColor(if (pressed) getColor(R.color.ui_selected) else 0x00000000)
+        }
 
     private fun muteLabel(muted: Boolean) =
         getString(if (muted) R.string.mixer_unmute else R.string.mixer_mute)
@@ -460,8 +494,11 @@ class MixerActivity : AppCompatActivity() {
                 service?.setMixerInstrumentMute(ch, muted)
             }
         }
-        muteButtons[tag]?.text = muteLabel(muted)
-        if (tag == TAG_MASTER) masterMuteBtn.text = muteLabel(muted)
+        muteButtons[tag]?.apply { text = muteLabel(muted); background = outlined(muted) }
+        if (tag == TAG_MASTER) {
+            masterMuteBtn.text = muteLabel(muted)
+            masterMuteBtn.background = outlined(muted)
+        }
     }
 
     private fun muteState(tag: Int): Boolean = when (tag) {
@@ -531,14 +568,7 @@ class MixerActivity : AppCompatActivity() {
         this.text = text
         textSize = 14f
         setTypeface(typeface, android.graphics.Typeface.BOLD)
-        setPadding(0, dp(4), 0, dp(4))
-    }
-
-    private fun subheading(text: String) = TextView(this).apply {
-        this.text = text
-        textSize = 12f
-        setTextColor(getColor(R.color.ui_muted))
-        setPadding(dp(4), dp(4), 0, 0)
+        setPadding(0, dp(2), 0, dp(2))
     }
 
     private fun sectionHeading(text: String) = TextView(this).apply {
@@ -546,14 +576,14 @@ class MixerActivity : AppCompatActivity() {
         textSize = 13f
         setTypeface(typeface, android.graphics.Typeface.BOLD)
         setTextColor(getColor(R.color.ui_muted))
-        setPadding(dp(4), dp(8), 0, dp(4))
+        setPadding(dp(4), dp(4), 0, dp(4))
     }
 
     private fun card(children: List<View>) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         background = getDrawable(R.drawable.card_frame)
-        setPadding(dp(8), dp(4), dp(8), dp(4))
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
+        setPadding(dp(8), dp(2), dp(8), dp(2))
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) }
         children.forEach { addView(it) }
     }
 
@@ -574,9 +604,15 @@ class MixerActivity : AppCompatActivity() {
     private fun paintAll() {
         masterMeter.text = dbLabel(masterPeak)
         masterLevelLabel.text = levelText(MixerPreferences.readMasterLevel(prefs))
-        masterMuteBtn.text = muteLabel(MixerPreferences.readMasterMute(prefs))
+        val masterMuted = MixerPreferences.readMasterMute(prefs)
+        masterMuteBtn.text = muteLabel(masterMuted)
+        masterMuteBtn.background = outlined(masterMuted)
         for ((tag, label) in levelLabels) label.text = levelText(levelFor(tag))
-        for ((tag, btn) in muteButtons) btn.text = muteLabel(muteState(tag))
+        for ((tag, btn) in muteButtons) {
+            val m = muteState(tag)
+            btn.text = muteLabel(m)
+            btn.background = outlined(m)
+        }
         paintMeters()
     }
 
@@ -599,14 +635,16 @@ class MixerActivity : AppCompatActivity() {
 
     private fun syncFromEngine() {
         val svc = service ?: return
-        masterMuteBtn.text = muteLabel(svc.isMixerMasterMuted())
+        val masterMuted = svc.isMixerMasterMuted()
+        masterMuteBtn.text = muteLabel(masterMuted)
+        masterMuteBtn.background = outlined(masterMuted)
         for (tag in muteButtons.keys) {
             val m = when (tag) {
                 in TAG_GROUP_BASE until TAG_GROUP_BASE + MixerPreferences.GROUP_COUNT ->
                     svc.isMixerGroupMuted(tag - TAG_GROUP_BASE)
                 else -> svc.isMixerInstrumentMuted(tag - TAG_CHANNEL_BASE)
             }
-            muteButtons[tag]?.text = muteLabel(m)
+            muteButtons[tag]?.apply { text = muteLabel(m); background = outlined(m) }
         }
         statusText.text = if (svc.isMixerBypassed())
             getString(R.string.mixer_status_bypassed)

@@ -99,11 +99,12 @@ class MixerPreferencesTest {
 
     @Test fun clampsToBounds() {
         assertEquals(0f, MixerPreferences.clampMaster(-1f))
-        assertEquals(1f, MixerPreferences.clampMaster(2f))
+        assertEquals(1.1f, MixerPreferences.clampMaster(2f))
         assertEquals(0.42f, MixerPreferences.clampMaster(0.42f))
-        assertEquals(1.5f, MixerPreferences.clampLevel(9f))
+        assertEquals(1.1f, MixerPreferences.clampMaster(1.1f))
+        assertEquals(1.1f, MixerPreferences.clampLevel(9f))
         assertEquals(0f, MixerPreferences.clampLevel(-0.5f))
-        assertEquals(1.25f, MixerPreferences.clampLevel(1.25f))
+        assertEquals(1.05f, MixerPreferences.clampLevel(1.05f))
     }
 
     @Test fun defaultsAreUnityAndUnmuted() {
@@ -122,9 +123,11 @@ class MixerPreferencesTest {
         assertEquals(0.5f, MixerPreferences.saveMasterLevel(p, 0.5f))
         assertEquals(0.5f, MixerPreferences.readMasterLevel(p))
         MixerPreferences.saveMasterLevel(p, 3f)
-        assertEquals(1f, MixerPreferences.readMasterLevel(p))
+        assertEquals(1.1f, MixerPreferences.readMasterLevel(p))
+        MixerPreferences.saveMasterLevel(p, 1.1f)
+        assertEquals(1.1f, MixerPreferences.readMasterLevel(p))
         MixerPreferences.saveGroupLevel(p, 2, 1.2f)
-        assertEquals(1.2f, MixerPreferences.readGroupLevel(p, 2))
+        assertEquals(1.1f, MixerPreferences.readGroupLevel(p, 2))
         MixerPreferences.saveGroupLevel(p, 2, -2f)
         assertEquals(0f, MixerPreferences.readGroupLevel(p, 2))
         MixerPreferences.saveInstrumentLevel(p, 120, 0.75f)
@@ -220,7 +223,7 @@ class MixerPreferencesTest {
         assertEquals(0.6f, MixerPreferences.readInstrumentLevel(p, 42))
         assertTrue(MixerPreferences.readInstrumentMute(p, 42))
         MixerPreferences.writeInstrumentState(p, 42, 1.2f, false)
-        assertEquals(1.2f, MixerPreferences.readInstrumentLevel(p, 42))
+        assertEquals(1.1f, MixerPreferences.readInstrumentLevel(p, 42))
         assertFalse(MixerPreferences.readInstrumentMute(p, 42))
     }
 
