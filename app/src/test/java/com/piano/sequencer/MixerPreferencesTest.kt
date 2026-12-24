@@ -235,4 +235,26 @@ class MixerPreferencesTest {
         assertTrue(MixerPreferences.isUnity(p))
         assertEquals(1f, MixerPreferences.readGroupLevel(p, 3))
     }
+
+    @Test fun purgeUnusedRemovesOnlyOutsideKeepSets() {
+        val p = prefs()
+        MixerPreferences.saveMasterLevel(p, 0.6f)
+        MixerPreferences.saveGroupLevel(p, 0, 0.4f)    // main group: kept by group keep-set
+        MixerPreferences.saveGroupLevel(p, 2, 0.3f)    // not used: purged
+        MixerPreferences.saveGroupMute(p, 2, true)
+        MixerPreferences.saveInstrumentLevel(p, 0, 0.9f)   // kept channel
+        MixerPreferences.saveInstrumentMute(p, 20, true)   // channel outside keep: purged
+        MixerPreferences.saveInstrumentLevel(p, 20, 0.2f)
+        val changed = MixerPreferences.purgeUnused(p, keepChannels = setOf(0), keepGroups = setOf(0))
+        assertTrue(changed)
+        assertEquals(0.6f, MixerPreferences.readMasterLevel(p))          // master untouched
+        assertEquals(0.4f, MixerPreferences.readGroupLevel(p, 0))
+        assertEquals(1f, MixerPreferences.readGroupLevel(p, 2))          // purged -> default unity
+        assertFalse(p.contains(MixerPreferences.groupMuteKey(2)))
+        assertEquals(0.9f, MixerPreferences.readInstrumentLevel(p, 0))
+        assertFalse(p.contains(MixerPreferences.instrumentMuteKey(20)))
+        assertFalse(p.contains(MixerPreferences.instrumentLevelKey(20)))
+        // Idempotent: nothing left to purge.
+        assertFalse(MixerPreferences.purgeUnused(p, keepChannels = setOf(0), keepGroups = setOf(0)))
+    }
 }

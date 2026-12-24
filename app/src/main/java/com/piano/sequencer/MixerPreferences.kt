@@ -291,6 +291,33 @@ object MixerPreferences {
         ed.apply()
     }
 
+    /**
+     * Remove stored levels/mutes for channels and groups the sequencer no
+     * longer uses (keep-sets come from MixerSections; group 0 = Main is
+     * always kept and the master is never touched). Returns true when any
+     * key was removed, so callers can decide whether to re-apply the store
+     * to the engine.
+     */
+    fun purgeUnused(prefs: SharedPreferences, keepChannels: Set<Int>, keepGroups: Set<Int>): Boolean {
+        val all = prefs.all
+        val ed = prefs.edit()
+        var removed = 0
+        for (ch in 0 until CHANNEL_COUNT) {
+            if (ch in keepChannels) continue
+            for (key in listOf(instrumentLevelKey(ch), instrumentMuteKey(ch))) {
+                if (all.containsKey(key)) { ed.remove(key); removed++ }
+            }
+        }
+        for (g in 0 until GROUP_COUNT) {
+            if (g in keepGroups) continue
+            for (key in listOf(groupLevelKey(g), groupMuteKey(g))) {
+                if (all.containsKey(key)) { ed.remove(key); removed++ }
+            }
+        }
+        if (removed > 0) ed.apply()
+        return removed > 0
+    }
+
     fun read(context: Context, block: (SharedPreferences) -> Unit) {
         block(context.getSharedPreferences("piano_prefs", Context.MODE_PRIVATE))
     }

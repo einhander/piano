@@ -160,12 +160,14 @@
     <string name="ui_settings">Settings</string>
     <string name="ui_exit">Exit</string>
     <string name="mixer_title">Mixer</string>
-    <string name="mixer_hint">Tap a group to open it, tap a channel to show its fader. Everything at 100% keeps the original signal path.</string>
+    <string name="mixer_hint">Sections follow the sequencer: Main instruments plus one group per loaded MIDI file. Everything at 100% keeps the original signal path.</string>
     <string name="mixer_master">Master</string>
     <string name="mixer_groups">Instrument groups</string>
     <string name="mixer_group_label">Group %1$d · ch %2$d–%3$d</string>
     <string name="mixer_group_fader_caption">Group level</string>
     <string name="mixer_main_instruments">Instruments (channels 1–16)</string>
+    <string name="mixer_main_section">Main instruments</string>
+    <string name="mixer_show_hidden">Show hidden (%1$d)</string>
     <string name="mixer_mute">Mute</string>
     <string name="mixer_unmute">Unmute</string>
     <string name="mixer_channel_add">＋ Add channels</string>

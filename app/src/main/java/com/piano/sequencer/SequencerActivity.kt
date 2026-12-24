@@ -355,6 +355,7 @@ class SequencerActivity : AppCompatActivity() {
                         mappings.remove(cell.id)
                         val removed = FileInstrumentSetStore.get(this).remove(setId)
                         AppLogger.info("SequencerActivity", "Removed last FILE set reference id=$setId cell=${cell.id} metadataRemoved=$removed")
+                        refreshMixerAfterCellChange()
                         refreshPanel()
                     }
                 } else {
@@ -368,6 +369,29 @@ class SequencerActivity : AppCompatActivity() {
 
     // ── MIDI import ──
 
+    /**
+     * Mixer coherence on the worker (files exist/is gone here): prune mixer
+     * settings the sequencer no longer uses and push the result, so a
+     * recycled channel base never hears the previous file's mix. Runs on
+     * SequencerWorker where the engine is reachable from any thread.
+     */
+    private fun refreshMixerAfterCellChange() {
+        executor.execute {
+            try {
+                val prefs = getSharedPreferences("piano_prefs", MODE_PRIVATE)
+                val sections = MixerSections.active(this)
+                val picked = getSharedPreferences("mixer_ui", MODE_PRIVATE)
+                    .getStringSet("picked", emptySet()) ?: emptySet()
+                val keepChannels = MixerSections.keepChannels(sections, picked.mapNotNull { it.toIntOrNull() }.toSet())
+                val keepGroups = MixerSections.keepGroups(sections)
+                val changed = MixerPreferences.purgeUnused(prefs, keepChannels, keepGroups)
+                if (changed) service?.let { MixerPreferences.applyAll(prefs, it) }
+            } catch (t: Throwable) {
+                AppLogger.warn("SequencerActivity", "Mixer purge skipped: ${t.javaClass.simpleName}")
+            }
+        }
+    }
+
     private fun importMidiFile(sourceUri: Uri, cellId: Int?) {
         executor.execute {
             try {
@@ -378,6 +402,7 @@ class SequencerActivity : AppCompatActivity() {
                     if (!isFinishing && !isDestroyed) {
                         if (cell != null) {
                             Toast.makeText(this, "Imported: ${prepared.file.name}", Toast.LENGTH_SHORT).show()
+                            refreshMixerAfterCellChange()
                             refreshPanel()
                         } else {
                             Toast.makeText(this, "Import failed: ${error ?: "Cell is no longer available"}", Toast.LENGTH_LONG).show()

@@ -26,8 +26,23 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * Audio Mixer screen: one shared master, eight group masters, and a fader for
- * every MIDI channel (all 128), each with its own mute and level readout.
+ * Audio Mixer screen: one shared master plus the sections the sequencer
+ * actually defines — the Main instruments group and one group per loaded
+ * MIDI file — each with its own group fader, mute, and a fader for every
+ * channel the file uses.
+ *
+ * Section model (MixerSections): groups are no longer a static row of eight.
+ * A file owns its 16-channel engine group exclusively (channelBase/16 — the
+ * engine maps channels to groups by /16), so one card = one engine group =
+ * one file set, titled with the file's own name. Channels the file does not
+ * use are hidden, and their stored settings are purged (MixerPreferences.
+ * purgeUnused) at every recompute, so a recycled channel base never inherits
+ * a previous file's mix. The Main section shows channels that sequencer
+ * cells route onto it, plus ones the user picked (persisted in "mixer_ui");
+ * ✕ hides a channel and keeps its settings, a picker brings unused Main
+ * channels back, and a file section's hidden-used channels return through
+ * "Show hidden" after a reload (import/delete re-runs the purge too, see
+ * SequencerActivity.refreshMixerAfterCellChange).
  *
  * Rendering discipline (learned the hard way on-device, 24.12): the two cuts
  * that blanked the whole screen shared one pattern — a TextView given
@@ -41,12 +56,6 @@ import java.util.concurrent.TimeUnit
  * readout(TextView, weight) + buttons(wrap). No weighted TextView label,
  * no custom-View meter.
  *
- * Layout is a tree of collapsible group cards. The group header toggles its
- * card open/closed. Channels 1..16 (the Main set) are visible by default;
- * every other group starts collapsed and its channels are revealed through an
- * "Add channel" picker (◆ marks ones with saved settings) and hidden again
- * with ✕ — hidden channels keep their settings.
- *
  * Meters are dBFS readouts polled from the engine at 500 ms; the engine
  * peak-holds them with a fixed release, so the numbers fall back on their
  * own. JNI calls run on the screen's worker thread per AGENTS.md; the UI
@@ -59,10 +68,10 @@ class MixerActivity : AppCompatActivity() {
         const val TAG_MASTER = 0
         const val TAG_GROUP_BASE = 1000      // group g → 1000+g
         const val TAG_CHANNEL_BASE = 10000   // channel ch → 10000+ch
-        const val MAIN_CHANNELS = 16
     }
 
     private val prefs by lazy { getSharedPreferences("piano_prefs", Context.MODE_PRIVATE) }
+    private val uiPrefs by lazy { getSharedPreferences("mixer_ui", Context.MODE_PRIVATE) }
     private val executor: ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "MixerScreen").apply { isDaemon = true } }
 
@@ -72,7 +81,9 @@ class MixerActivity : AppCompatActivity() {
 
     // UI state
     private val expandedGroups = HashSet<Int>()
-    private val addedChannels = HashSet<Int>().apply { addAll(0 until MAIN_CHANNELS) }
+    private val picked = HashSet<Int>()      // user-shown Main channels beyond policy
+    private val hidden = HashSet<Int>()      // user-hidden channels (settings kept)
+    private var sections: List<MixerSection> = emptyList()
 
     // Latest engine observations (worker writes; UI reads inside runOnUiThread)
     private val chPeak = FloatArray(MixerPreferences.CHANNEL_COUNT)
@@ -102,14 +113,8 @@ class MixerActivity : AppCompatActivity() {
             if (isFinishing || isDestroyed) return
             service = (binder as PlaybackService.PlaybackBinder).getService()
             executor.execute {
-                service?.let { svc ->
-                    MixerPreferences.sanitize(prefs)
-                    MixerPreferences.applyAll(prefs, svc)
-                }
-                refreshPresetNames()
-                runOnUiThread {
-                    if (!isFinishing && !isDestroyed) { buildRows(); syncFromEngine() }
-                }
+                service?.let { MixerPreferences.sanitize(prefs) }
+                rebuildSections(purge = true, applyAll = true)
             }
         }
         override fun onServiceDisconnected(name: ComponentName?) { service = null }
@@ -125,6 +130,8 @@ class MixerActivity : AppCompatActivity() {
             setDisplayShowHomeEnabled(true)
         }
         expandedGroups.add(0)  // the Main group starts open
+        uiPrefs.getStringSet("picked", emptySet())?.forEach { it.toIntOrNull()?.let(picked::add) }
+        uiPrefs.getStringSet("hidden", emptySet())?.forEach { it.toIntOrNull()?.let(hidden::add) }
 
         val scroll = android.widget.ScrollView(this)
         val root = LinearLayout(this).apply {
@@ -152,7 +159,7 @@ class MixerActivity : AppCompatActivity() {
         masterRows.add(readoutAndMute(masterMeter, masterMuteBtn))
         root.addView(card(masterRows))
 
-        // ── Group sections ──
+        // ── Sections the sequencer defines ──
         root.addView(sectionHeading(getString(R.string.mixer_groups)))
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -175,26 +182,73 @@ class MixerActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Cells can be added/removed/reimported while this screen is only paused;
+        // the purge re-check belongs to the same place the sections are computed.
+        executor.execute { rebuildSections(purge = true, applyAll = false) }
+    }
+
+    // ── Section model (worker thread; UI only paints the published list) ──
+
+    /** Compute sections, optionally purge unused stored levels, publish, rebuild. */
+    private fun rebuildSections(purge: Boolean, applyAll: Boolean) {
+        val svc = service
+        val next = try {
+            val s = MixerSections.active(this@MixerActivity, getString(R.string.mixer_main_section))
+            if (purge) {
+                val keepChannels = MixerSections.keepChannels(s, picked)
+                val keepGroups = MixerSections.keepGroups(s)
+                if (MixerPreferences.purgeUnused(prefs, keepChannels, keepGroups)) {
+                    svc?.let { MixerPreferences.applyAll(prefs, it) }
+                }
+            }
+            if (applyAll) svc?.let { MixerPreferences.applyAll(prefs, it) }
+            s
+        } catch (t: Throwable) {
+            AppLogger.warn("MixerActivity", "Sections unavailable: ${t.javaClass.simpleName}")
+            emptyList()
+        }
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            sections = next
+            buildRows()
+            syncFromEngine()
+        }
+        refreshPresetNames()
+    }
+
+    private fun persistUiSets() {
+        uiPrefs.edit()
+            .putStringSet("picked", picked.map { it.toString() }.toSet())
+            .putStringSet("hidden", hidden.map { it.toString() }.toSet())
+            .apply()
+    }
+
+    /** Channels to paint for a section right now: policy ∪ picked, minus user-hidden. */
+    private fun visibleChannels(s: MixerSection): Set<Int> {
+        val base = HashSet(MixerSections.displayChannels(s, picked))
+        base.removeAll(hidden)
+        return base
+    }
+
     // ── Row model ──
 
-    /** Rebuild the group tree from the current visibility state (keeps master card). */
+    /** Rebuild the section tree from the published sections (keeps master card). */
     private fun buildRows() {
         content.removeAllViews()
         meterLabels.clear(); muteButtons.clear(); levelLabels.clear()
-        for (g in 0 until MixerPreferences.GROUP_COUNT) {
-            content.addView(card(groupRows(g)))
-        }
+        for (s in sections) content.addView(card(sectionRows(s)))
         paintAll()
     }
 
-    private fun groupRows(g: Int): List<View> {
-        val expanded = expandedGroups.contains(g)
+    private fun sectionRows(s: MixerSection): List<View> {
+        val expanded = expandedGroups.contains(s.group)
         val rows = ArrayList<View>()
 
-        val header = heading((if (expanded) "\u25BE " else "\u25B8 ") +
-            getString(R.string.mixer_group_label, g + 1, g * 16 + 1, g * 16 + 16))
+        val header = heading((if (expanded) "\u25BE " else "\u25B8 ") + sectionTitle(s))
         header.setOnClickListener {
-            toggle(expandedGroups, g)
+            toggle(expandedGroups, s.group)
             buildRows()
         }
         rows.add(header)
@@ -202,41 +256,47 @@ class MixerActivity : AppCompatActivity() {
         if (!expanded) return rows
 
         // Group's own fader + readout/mute (same shapes as the master card).
-        val grpPct = levelLabel(MixerPreferences.readGroupLevel(prefs, g))
-        levelLabels[TAG_GROUP_BASE + g] = grpPct
+        val grpPct = levelLabel(MixerPreferences.readGroupLevel(prefs, s.group))
+        levelLabels[TAG_GROUP_BASE + s.group] = grpPct
         rows.add(levelRow(
             getString(R.string.mixer_group_fader_caption),
-            read = { MixerPreferences.readGroupLevel(prefs, g) },
-            write = { v -> MixerPreferences.saveGroupLevel(prefs, g, v); service?.setMixerGroupLevel(g, v) },
+            read = { MixerPreferences.readGroupLevel(prefs, s.group) },
+            write = { v -> MixerPreferences.saveGroupLevel(prefs, s.group, v); service?.setMixerGroupLevel(s.group, v) },
             max = 1500, labelView = grpPct))
         val grpMeter = meterLabel()
-        val grpMute = muteButton(TAG_GROUP_BASE + g)
-        meterLabels[TAG_GROUP_BASE + g] = grpMeter
-        muteButtons[TAG_GROUP_BASE + g] = grpMute
+        val grpMute = muteButton(TAG_GROUP_BASE + s.group)
+        meterLabels[TAG_GROUP_BASE + s.group] = grpMeter
+        muteButtons[TAG_GROUP_BASE + s.group] = grpMute
         rows.add(readoutAndMute(grpMeter, grpMute))
 
-        // Channel strips
-        for (ch in groupChannels(g)) {
-            if (addedChannels.contains(ch)) rows.addAll(channelRows(ch))
-        }
-        if (groupHidden(g).isNotEmpty()) rows.add(addChannelButton(g))
+        val visible = visibleChannels(s)
+        for (ch in s.fullRange) if (visible.contains(ch)) rows.addAll(channelRows(s, ch))
+
+        val hiddenUsed = s.used.count { hidden.contains(it) }
+        if (hiddenUsed > 0) rows.add(Button(this).apply {
+            text = getString(R.string.mixer_show_hidden, hiddenUsed)
+            isAllCaps = false
+            textSize = 12f
+            minWidth = 0; minHeight = 0
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener {
+                s.used.forEach { hidden.remove(it) }
+                persistUiSets()
+                buildRows()
+            }
+        })
+        if (!s.fileSet && s.fullRange.any { !visible.contains(it) }) rows.add(addChannelButton(s))
         return rows
     }
 
-    private fun groupChannels(g: Int) = (g * 16 until g * 16 + 16).toList()
+    /** Section card title: file name for file sets (suffix trimmed), localized for Main. */
+    private fun sectionTitle(s: MixerSection): String =
+        if (s.fileSet) s.label.removeSuffix(" instruments") else s.label
 
-    /**
-     * Group channels not currently shown. Only group 0's channels (0..15, the
-     * Main set) are visible by default; every other group starts fully hidden.
-     * (An earlier cut computed "hidden" as g*16+16 until g*16+16 — always empty,
-     * so groups 1..7 expanded to nothing and the picker never appeared.)
-     */
-    private fun groupHidden(g: Int) = groupChannels(g).filter { !addedChannels.contains(it) }
-
-    /** Channel strip: name header, fader row, readout/mute row (+ ✕ when added). */
-    private fun channelRows(ch: Int): List<View> {
+    /** Channel strip: name header, fader row, readout/mute row + ✕ (hide keeps settings). */
+    private fun channelRows(s: MixerSection, ch: Int): List<View> {
         val rows = ArrayList<View>()
-        rows.add(subheading(channelLabel(ch)))
+        rows.add(subheading(channelLabel(s, ch)))
 
         val pct = levelLabel(MixerPreferences.readInstrumentLevel(prefs, ch))
         levelLabels[TAG_CHANNEL_BASE + ch] = pct
@@ -254,36 +314,35 @@ class MixerActivity : AppCompatActivity() {
         meterLabels[TAG_CHANNEL_BASE + ch] = meter
         muteButtons[TAG_CHANNEL_BASE + ch] = mute
         val extras = ArrayList<View>()
-        if (ch >= MAIN_CHANNELS) {
-            extras.add(Button(this).apply {
-                text = "\u2715"   // ✕ — hide this channel (settings are kept)
-                contentDescription = getString(R.string.mixer_channel_hide_desc, ch + 1)
-                textSize = 12f
-                minWidth = dp(40); minHeight = 0
-                setPadding(dp(8), dp(2), dp(8), dp(2))
-                setOnClickListener {
-                    addedChannels.remove(ch)
-                    buildRows()
-                    toast(getString(R.string.mixer_channel_hidden, ch + 1))
-                }
-            })
-        }
+        extras.add(Button(this).apply {
+            text = "\u2715"   // ✕ — hide this channel (settings are kept)
+            contentDescription = getString(R.string.mixer_channel_hide_desc, ch + 1)
+            textSize = 12f
+            minWidth = dp(40); minHeight = 0
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            setOnClickListener {
+                if (s.used.contains(ch)) hidden.add(ch) else picked.remove(ch)
+                persistUiSets()
+                buildRows()
+                toast(getString(R.string.mixer_channel_hidden, ch + 1))
+            }
+        })
         rows.add(readoutAndMute(meter, mute, extras))
         return rows
     }
 
-    private fun addChannelButton(g: Int): View = Button(this).apply {
+    /** Multi-select picker of unused Main channels; ◆ marks saved settings. */
+    private fun addChannelButton(s: MixerSection): View = Button(this).apply {
         text = getString(R.string.mixer_channel_add)
         isAllCaps = false
         textSize = 12f
         minWidth = 0; minHeight = 0
         setPadding(dp(10), dp(6), dp(10), dp(6))
-        setOnClickListener { showAddChannelDialog(g) }
+        setOnClickListener { showAddChannelDialog(s) }
     }
 
-    /** Multi-select picker of the group's hidden channels; ◆ marks saved settings. */
-    private fun showAddChannelDialog(g: Int) {
-        val candidates = groupHidden(g)
+    private fun showAddChannelDialog(s: MixerSection) {
+        val candidates = visibleCandidateChannels(s)
         if (candidates.isEmpty()) return
         val labels = candidates.map { ch ->
             val saved = MixerPreferences.readInstrumentLevel(prefs, ch) != 1f ||
@@ -296,13 +355,18 @@ class MixerActivity : AppCompatActivity() {
             .setMultiChoiceItems(labels, checked) { _, which, isChecked -> checked[which] = isChecked }
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 candidates.forEachIndexed { i, ch ->
-                    if (checked[i]) addedChannels.add(ch)
+                    if (checked[i]) { picked.add(ch); hidden.remove(ch) }
                 }
+                persistUiSets()
                 buildRows()
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
+
+    /** Main channels not currently shown (unused, and unused-but-hidden ones are back through ✕-undo instead). */
+    private fun visibleCandidateChannels(s: MixerSection): List<Int> =
+        (0..15).filter { !s.used.contains(it) && !picked.contains(it) }
 
     // ── Row shapes, proven on-device by release 164b1e4 ──
 
@@ -417,8 +481,8 @@ class MixerActivity : AppCompatActivity() {
 
     // ── Labeling (no JNI on the UI thread: worker snapshots only) ──
 
-    private fun channelLabel(ch: Int): String {
-        val base = if (ch == 9) getString(R.string.instrument_channel_drums)
+    private fun channelLabel(s: MixerSection, ch: Int): String {
+        val base = if (!s.fileSet && ch == 9) getString(R.string.instrument_channel_drums)
                    else getString(R.string.instrument_channel, ch + 1)
         return base + nameSuffix(ch)
     }
