@@ -164,6 +164,7 @@
     <string name="mixer_master">Master</string>
     <string name="mixer_groups">Instrument groups</string>
     <string name="mixer_group_label">Group %1$d · ch %2$d–%3$d</string>
+    <string name="mixer_group_fader_caption">Group level</string>
     <string name="mixer_main_instruments">Instruments (channels 1–16)</string>
     <string name="mixer_mute">Mute</string>
     <string name="mixer_unmute">Unmute</string>
