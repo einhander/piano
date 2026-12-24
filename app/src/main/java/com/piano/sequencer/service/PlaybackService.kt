@@ -691,21 +691,45 @@ class PlaybackService : Service(), AudioManager.OnAudioFocusChangeListener {
     // The parameter writes are atomic, so they are safe on any thread.
     fun setMixerMasterLevel(level: Float) = NativeEngineBridge.nativeSetMixerMasterLevel(level)
     fun getMixerMasterLevel(): Float = NativeEngineBridge.nativeGetMixerMasterLevel()
-    fun setMixerMasterMute(mute: Boolean) = NativeEngineBridge.nativeSetMixerMasterMute(mute)
-    fun isMixerMasterMuted(): Boolean = NativeEngineBridge.nativeIsMixerMasterMuted()
+    fun setMixerMasterMute(mute: Boolean) {
+        NativeEngineBridge.nativeSetMixerMasterMute(mute)
+        if (mute) flushLiveNotes()
+    }    fun isMixerMasterMuted(): Boolean = NativeEngineBridge.nativeIsMixerMasterMuted()
     fun setMixerInstrumentLevel(channel: Int, level: Float) =
         NativeEngineBridge.nativeSetMixerInstrumentLevel(channel, level)
     fun getMixerInstrumentLevel(channel: Int): Float =
         NativeEngineBridge.nativeGetMixerInstrumentLevel(channel)
-    fun setMixerInstrumentMute(channel: Int, mute: Boolean) =
+    fun setMixerInstrumentMute(channel: Int, mute: Boolean) {
         NativeEngineBridge.nativeSetMixerInstrumentMute(channel, mute)
+        if (mute) flushLiveNotes()
+    }
     fun isMixerInstrumentMuted(channel: Int): Boolean =
         NativeEngineBridge.nativeIsMixerInstrumentMuted(channel)
     fun setMixerGroupLevel(group: Int, level: Float) =
         NativeEngineBridge.nativeSetMixerGroupLevel(group, level)
     fun getMixerGroupLevel(group: Int): Float = NativeEngineBridge.nativeGetMixerGroupLevel(group)
-    fun setMixerGroupMute(group: Int, mute: Boolean) =
+    fun setMixerGroupMute(group: Int, mute: Boolean) {
         NativeEngineBridge.nativeSetMixerGroupMute(group, mute)
+        if (mute) flushLiveNotes()
+    }
+
+    /**
+     * All-notes-off on every channel (CC 123 + CC 120, synth-wide). On mute
+     * the ladder stops accepting the channel's DRY signal immediately, but
+     * notes already inside the synth keep producing until released — without
+     * this flush a mute pressed mid-note kept a quiet but audible voice
+     * (owner report 24.12: "замютил дорожки ... всё равно слышал, тихо но
+     * слышно"). The sequencer keeps sending its timeline, so on unmute
+     * notes struck from then on sound normally; a note held across the mute
+     * needs a re-trigger, the standard trade-off of a pre-fader mute.
+     * Enqueued, realtime-safe.
+     */
+    private fun flushLiveNotes() {
+        for (ch in 0 until 16) {
+            NativeEngineBridge.nativeSendMidiMessage(0xB0 + ch, 123, 0)
+            NativeEngineBridge.nativeSendMidiMessage(0xB0 + ch, 120, 0)
+        }
+    }
     fun isMixerGroupMuted(group: Int): Boolean = NativeEngineBridge.nativeIsMixerGroupMuted(group)
     fun isMixerBypassed(): Boolean = NativeEngineBridge.nativeIsMixerBypassed()
     fun getMasterPeakMeter(): Float = NativeEngineBridge.nativeGetMasterPeakMeter()

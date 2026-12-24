@@ -630,6 +630,12 @@ class MixerActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         observing = true
+        // Mute state may have changed behind our back (another screen's ✕/Mute,
+        // a sequencer-side purge). Re-read sections and re-assert the stored
+        // mix on the worker before painting, so no button ever lies muted-off
+        // while the engine stays audible (owner report 24.12: mute pressed,
+        // sound stayed). Same rebuild the service connect performs.
+        executor.execute { rebuildSections(purge = false, applyAll = true) }
         pollNames()
     }
 
