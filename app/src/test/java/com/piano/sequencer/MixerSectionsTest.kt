@@ -16,8 +16,13 @@ import org.junit.Test
 class MixerSectionsTest {
 
     private fun cell(id: Int, setId: String? = null, filePath: String = "f$id.mid",
-                     mode: String = "FILE") =
-        SequencerCell(id = id, filePath = filePath, instrumentSetId = setId, mode = mode)
+                     mode: String = "FILE",
+                     selectedTracks: List<Int>? = null,
+                     trackChannels: Map<Int, Int> = emptyMap(),
+                     trackInstrumentSets: Map<Int, String> = emptyMap()) =
+        SequencerCell(id = id, filePath = filePath, instrumentSetId = setId, mode = mode,
+            selectedTracks = selectedTracks, trackChannels = trackChannels,
+            trackInstrumentSets = trackInstrumentSets)
 
     private fun set(id: String, base: Int, name: String = "$id instruments") =
         InstrumentSet(id = id, name = name, programs = List(16) { 0 }, channelBase = base)
@@ -94,14 +99,15 @@ class MixerSectionsTest {
         assertEquals((32 until 48).toSet(), MixerSections.displayChannels(blank, emptySet()))
     }
 
-    @Test fun purgeKeepsDisplayedChannelsAndLiveGroupsOnly() {
+    @Test fun purgeKeepsWholeLiveRangesAndTheirRows() {
         val main = MixerSection(0, "Main", false, used = setOf(0), fullRange = (0..15).toSet())
         val file = MixerSection(3, "A", true, used = setOf(48, 50), fullRange = (48 until 64).toSet())
         val sections = listOf(main, file)
-        // Main displays its full set, so its whole 0..15 range survives the purge;
-        // the file section keeps its note channels plus what the user picked.
+        // A live section keeps its whole engine range (24.12: purging from
+        // derived audible rows destroyed settings when routing and parse
+        // disagreed), and picked channels join the keep-set.
         val keep = MixerSections.keepChannels(sections, picked = setOf(5, 52))
-        assertEquals((0..15).toSet() + setOf(48, 50, 52), keep)
+        assertEquals((0..15).toSet() + (48 until 64).toSet(), keep)
         assertEquals(setOf(0, 3), MixerSections.keepGroups(sections))
     }
 
@@ -110,5 +116,65 @@ class MixerSectionsTest {
         val s = sections(cells, listOf(set("A", 16)), mapOf(1 to setOf(0), 2 to setOf(1)))
         val fileSection = s.first { it.fileSet }
         assertEquals(setOf(16, 17), fileSection.used)
+    }
+
+    @Test fun explicitPerTrackRoutingMapsAudibleChannels() {
+        // Track 0 routed MAIN sounds on its own channel (a Main row); track 1
+        // routed FILE sounds on base+3. The file card must show 19, not 3 —
+        // the old policy showed engine channel 3, another section's row, and
+        // the owner's fader/mute taps landed on a silent channel (24.12).
+        val c = cell(
+            1, "A",
+            selectedTracks = listOf(0, 1),
+            trackChannels = mapOf(0 to 2, 1 to 3),
+            trackInstrumentSets = mapOf(0 to "MAIN", 1 to "FILE"),
+        )
+        val s = sections(listOf(c), listOf(set("A", 16)), mapOf(1 to setOf(2, 3)))
+        val fileSection = s.first { it.fileSet }
+        assertEquals(setOf(19), fileSection.used)
+        assertEquals(setOf(2), s.first { !it.fileSet }.used)
+        assertEquals(setOf(19), MixerSections.displayChannels(fileSection, emptySet()))
+    }
+
+    @Test fun noTrackChannelEntryFallsBackToCellRemap() {
+        // Older cells route all events by the single channel remap.
+        val c = SequencerCell(
+            id = 1, filePath = "x.mid", instrumentSetId = "A", mode = "FILE",
+            selectedTracks = listOf(0), trackChannels = emptyMap(), channel = 3,
+        )
+        val s = sections(listOf(c), listOf(set("A", 16)), mapOf(1 to setOf(3)))
+        assertEquals(setOf(19), s.first { it.fileSet }.used)
+    }
+
+    @Test fun fileSectionSurvivesUnparseableFileWithFullRangeDisplay() {
+        // Referenced set + unreadable file (parser yields nothing): the card
+        // stays, showing the whole range (a broken file must not strip it).
+        val s = sections(listOf(cell(1, "A")), listOf(set("A", 16)), mapOf(1 to emptySet()))
+        assertEquals(2, s.size)
+        val f = s.first { it.fileSet }
+        assertTrue(f.used.isEmpty())
+        assertEquals((16 until 32).toSet(), MixerSections.displayChannels(f, emptySet()))
+    }
+
+    @Test fun highBaseRoutesStayInsideEngineRange() {
+        // Base 112: local 0 and 15 sound on engine channels 112 and 127 —
+        // the top of the 128-channel synth. Both belong on the card.
+        val c = cell(
+            1, "A", selectedTracks = listOf(0, 1),
+            trackChannels = mapOf(0 to 0, 1 to 15),
+            trackInstrumentSets = mapOf(0 to "FILE", 1 to "FILE"),
+        )
+        val s = sections(listOf(c), listOf(set("A", 112)), mapOf(1 to setOf(0, 15)))
+        assertEquals(setOf(112, 127), s.first { it.fileSet }.used)
+    }
+
+    @Test fun purgeKeepsWholeLiveRangesNotOnlyDisplayedRows() {
+        // A file card showing only its audible channels must NOT have the
+        // rest of its 16-channel range purged: settings survive while the
+        // row is live and leave only with the row itself.
+        val file = MixerSection(1, "A", true, used = setOf(17), fullRange = (16 until 32).toSet())
+        val main = MixerSection(0, "Main", false, used = setOf(0), fullRange = (0..15).toSet())
+        val keep = MixerSections.keepChannels(listOf(main, file), picked = setOf(7))
+        assertEquals((0..15).toSet() + (16 until 32).toSet(), keep)
     }
 }

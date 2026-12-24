@@ -381,8 +381,9 @@ class SequencerActivity : AppCompatActivity() {
                 val prefs = getSharedPreferences("piano_prefs", MODE_PRIVATE)
                 val sections = MixerSections.active(this)
                 val picked = getSharedPreferences("mixer_ui", MODE_PRIVATE)
-                    .getStringSet("picked", emptySet()) ?: emptySet()
-                val keepChannels = MixerSections.keepChannels(sections, picked.mapNotNull { it.toIntOrNull() }.toSet())
+                    .getStringSet("picked", emptySet())?.mapNotNull { it.toIntOrNull() }?.toSet()
+                    ?: emptySet()
+                val keepChannels = MixerSections.keepChannels(sections, picked)
                 val keepGroups = MixerSections.keepGroups(sections)
                 val changed = MixerPreferences.purgeUnused(prefs, keepChannels, keepGroups)
                 if (changed) service?.let { MixerPreferences.applyAll(prefs, it) }

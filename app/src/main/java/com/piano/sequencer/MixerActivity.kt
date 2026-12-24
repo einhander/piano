@@ -56,14 +56,17 @@ import java.util.concurrent.TimeUnit
  * readout(TextView, weight) + buttons(wrap). No weighted TextView label,
  * no custom-View meter.
  *
- * Compact pass 2 (24.12, owner: "кнопки слишком высокие", "знак -- непонятно
- * что это", "разная логика скрытия каналов"): one row per channel — caption,
- * fader, live percent, compact outlined Mute and ✕ chips, all inside a
- * fixed-height strip. The dB readout is gone: it flickered because the
- * audio callback reset the mixer meters every block while the screen polled
- * them twice a second, so a number appeared for a tick and fell back to
- * "– –"; it duplicated the percent label and counted a tap the mute rule
- * no longer needs (the engine keeps its meters for whoever wants them).
+ * Channel identity (24.12, owner: "работает мьют группы. Не работает изменение
+ * громкости и мьют для индивидуальных инструментов для вспомогательной
+ * группы"): a file section lists the engine channels that actually carry its
+ * sound (MixerSections.audibleChannels maps each note channel through the
+ * cell's track routing — Main-routed tracks sound on 0..15, file-routed
+ * tracks on channelBase+local). Before this, the card showed and stored
+ * LOCAL channels (0..15 semantics) while the file sounds on base+local: a
+ * tap moved a silent slot, and the next purge deleted the setting — group
+ * mute (a group-level control) worked, per-instrument controls did not.
+ * The purge now keeps the whole live range of every shown section, so a
+ * stored fader is never destroyed by a parse/routing mismatch.
  *
  * One hide/show policy for every section — the Main card's (owner: "у
  * главной сделано лучше"): the picker ("＋ Add channels") opens per section
