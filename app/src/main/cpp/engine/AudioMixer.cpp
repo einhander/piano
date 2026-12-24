@@ -122,6 +122,14 @@ void AudioMixer::process(float* const* channelBuffers, int channelCount,
         groupPeak[g] = 0.0f;
     }
 
+    // Send-FX return gate: what actually carried signal this block decides,
+    // so a file mapped onto unused channels never trips it and a muted
+    // playing file never leaks its reverb tail (owner rule 24.12, mute is
+    // TRUE silence). The decision latches across silent blocks so the
+    // reverb TAIL of a just-muted source stays dead.
+    bool anySounding = false;
+    bool anyMutedCarrying = false;
+
     for (int ch = 0; ch < channelCount; ++ch) {
         float* const buf = channelBuffers[ch];
         if (!buf) continue;
@@ -133,6 +141,9 @@ void AudioMixer::process(float* const* channelBuffers, int channelCount,
         if (gain == 0.0f) {
             // Muted/skipped sources report a dead meter (same rule as Mixer).
             mChannels[ch].peak.store(0.0f, std::memory_order_relaxed);
+            for (size_t i = 0; i < floatCount; ++i) {
+                if (buf[i] != 0.0f) { anyMutedCarrying = true; break; }
+            }
             continue;
         }
 
@@ -152,6 +163,7 @@ void AudioMixer::process(float* const* channelBuffers, int channelCount,
         if (peak > mChannels[ch].peak.load(std::memory_order_relaxed)) {
             mChannels[ch].peak.store(peak, std::memory_order_relaxed);
         }
+        if (peak > 0.0f) anySounding = true;
         if (!groupMuted[group] && peakPreGroup > groupPeak[group]) {
             // Group meters read the channel peaks after the instrument level
             // and before the group master, like DAW group meters on their
@@ -165,6 +177,10 @@ void AudioMixer::process(float* const* channelBuffers, int channelCount,
             mGroups[g].peak.store(groupPeak[g], std::memory_order_relaxed);
         }
     }
+
+    if (anySounding) mSendTailFromMuted = false;
+    else if (anyMutedCarrying) mSendTailFromMuted = true;
+    mSendReturnSuppressed = mSendTailFromMuted;
 }
 
 float AudioMixer::getGroupPeak(int group) const {

@@ -56,18 +56,24 @@ import java.util.concurrent.TimeUnit
  * readout(TextView, weight) + buttons(wrap). No weighted TextView label,
  * no custom-View meter.
  *
- * Compact pass (24.12, owner: "не компактно, кнопки плохо обозначены"):
- * each channel is two rows — the channel name lives in the fader-row
- * caption (one line, capped width, ellipsized; a wrap caption never takes
- * zero width, the failure class was width-0 + weight) — and every action
- * button (Mute/✕/Add/Show hidden) carries an outlined GradientDrawable
- * background, a paint attribute only, so measurement cannot regress.
+ * Compact pass 2 (24.12, owner: "кнопки слишком высокие", "знак -- непонятно
+ * что это", "разная логика скрытия каналов"): one row per channel — caption,
+ * fader, live percent, compact outlined Mute and ✕ chips, all inside a
+ * fixed-height strip. The dB readout is gone: it flickered because the
+ * audio callback reset the mixer meters every block while the screen polled
+ * them twice a second, so a number appeared for a tick and fell back to
+ * "– –"; it duplicated the percent label and counted a tap the mute rule
+ * no longer needs (the engine keeps its meters for whoever wants them).
  *
- * Meters are dBFS readouts polled from the engine at 500 ms; the engine
- * peak-holds them with a fixed release, so the numbers fall back on their
- * own. JNI calls run on the screen's worker thread per AGENTS.md; the UI
- * thread only paints worker-published snapshots. Everything at unity/muted-
- * off keeps the original signal path bit-identical (engine bypass).
+ * One hide/show policy for every section — the Main card's (owner: "у
+ * главной сделано лучше"): the picker ("＋ Add channels") opens per section
+ * and lists both the channels the file hides (its unused range) and the
+ * channels the user hid; ✕ hides (settings kept); "Show hidden (N)"
+ * restores the used ones at once.
+ *
+ * JNI calls run on the screen's worker thread per AGENTS.md; the UI thread
+ * only paints worker-published snapshots. Everything at unity/muted-off
+ * keeps the original signal path bit-identical (engine bypass).
  */
 class MixerActivity : AppCompatActivity() {
 
@@ -98,18 +104,11 @@ class MixerActivity : AppCompatActivity() {
     private val hidden = HashSet<Int>()      // user-hidden channels (settings kept)
     private var sections: List<MixerSection> = emptyList()
 
-    // Latest engine observations (worker writes; UI reads inside runOnUiThread)
-    private val chPeak = FloatArray(MixerPreferences.CHANNEL_COUNT)
-    private val grpPeak = FloatArray(MixerPreferences.GROUP_COUNT)
-    @Volatile private var masterPeak = 0f
-
     // View registries keyed by TAG_* above; rebuilt on every structural change.
-    private val meterLabels = HashMap<Int, TextView>()
     private val muteButtons = HashMap<Int, Button>()
     private val levelLabels = HashMap<Int, TextView>()
 
     // Master card views
-    private lateinit var masterMeter: TextView
     private lateinit var masterMuteBtn: Button
     private lateinit var masterLevelLabel: TextView
 
@@ -167,9 +166,8 @@ class MixerActivity : AppCompatActivity() {
             read = { MixerPreferences.readMasterLevel(prefs) },
             write = { v -> MixerPreferences.saveMasterLevel(prefs, v); service?.setMixerMasterLevel(v) },
             max = LEVEL_SEEKBAR_MAX, labelView = masterLevelLabel))
-        masterMeter = meterLabel()
         masterMuteBtn = muteButton(TAG_MASTER)
-        masterRows.add(readoutAndMute(masterMeter, masterMuteBtn))
+        masterRows.add(actionRow(listOf(masterMuteBtn)))
         root.addView(card(masterRows))
 
         // ── Sections the sequencer defines ──
@@ -250,7 +248,7 @@ class MixerActivity : AppCompatActivity() {
     /** Rebuild the section tree from the published sections (keeps master card). */
     private fun buildRows() {
         content.removeAllViews()
-        meterLabels.clear(); muteButtons.clear(); levelLabels.clear()
+        muteButtons.clear(); levelLabels.clear()
         for (s in sections) content.addView(card(sectionRows(s)))
         paintAll()
     }
@@ -276,15 +274,16 @@ class MixerActivity : AppCompatActivity() {
             read = { MixerPreferences.readGroupLevel(prefs, s.group) },
             write = { v -> MixerPreferences.saveGroupLevel(prefs, s.group, v); service?.setMixerGroupLevel(s.group, v) },
             max = LEVEL_SEEKBAR_MAX, labelView = grpPct))
-        val grpMeter = meterLabel()
         val grpMute = muteButton(TAG_GROUP_BASE + s.group)
-        meterLabels[TAG_GROUP_BASE + s.group] = grpMeter
         muteButtons[TAG_GROUP_BASE + s.group] = grpMute
-        rows.add(readoutAndMute(grpMeter, grpMute))
+        rows.add(actionRow(listOf(grpMute)))
 
         val visible = visibleChannels(s)
-        for (ch in s.fullRange) if (visible.contains(ch)) rows.addAll(channelRows(s, ch))
+        for (ch in s.fullRange) if (visible.contains(ch)) rows.add(channelStrip(s, ch))
 
+        // One return policy for every section (owner 24.12): the picker
+        // offers both the channels this card hides and the ones the user hid.
+        if (visibleCandidateChannels(s).isNotEmpty()) rows.add(addChannelButton(s))
         val hiddenUsed = s.used.count { hidden.contains(it) }
         if (hiddenUsed > 0) rows.add(Button(this).apply {
             text = getString(R.string.mixer_show_hidden, hiddenUsed)
@@ -299,7 +298,6 @@ class MixerActivity : AppCompatActivity() {
                 buildRows()
             }
         })
-        if (!s.fileSet && s.fullRange.any { !visible.contains(it) }) rows.add(addChannelButton(s))
         return rows
     }
 
@@ -307,32 +305,20 @@ class MixerActivity : AppCompatActivity() {
     private fun sectionTitle(s: MixerSection): String =
         if (s.fileSet) s.label.removeSuffix(" instruments") else s.label
 
-    /** Channel strip, two rows: fader with the name in the caption, then readout + Mute + ✕. */
-    private fun channelRows(s: MixerSection, ch: Int): List<View> {
-        val rows = ArrayList<View>()
-
+    /** One compact row per channel: caption, fader with the live percent,
+     *  then the outlined Mute and ✕ chips, all in a fixed-height strip. */
+    private fun channelStrip(s: MixerSection, ch: Int): View {
         val pct = levelLabel(MixerPreferences.readInstrumentLevel(prefs, ch))
         levelLabels[TAG_CHANNEL_BASE + ch] = pct
-        rows.add(levelRow(
-            channelLabel(s, ch),
-            read = { MixerPreferences.readInstrumentLevel(prefs, ch) },
-            write = { v ->
-                MixerPreferences.saveInstrumentLevel(prefs, ch, v)
-                service?.setMixerInstrumentLevel(ch, v)
-            },
-            max = LEVEL_SEEKBAR_MAX, labelView = pct))
-
-        val meter = meterLabel()
         val mute = muteButton(TAG_CHANNEL_BASE + ch)
-        meterLabels[TAG_CHANNEL_BASE + ch] = meter
         muteButtons[TAG_CHANNEL_BASE + ch] = mute
-        val extras = ArrayList<View>()
-        extras.add(Button(this).apply {
+        val hide = Button(this).apply {
             text = "\u2715"   // ✕ — hide this channel (settings are kept)
             contentDescription = getString(R.string.mixer_channel_hide_desc, ch + 1)
             textSize = 12f
-            minWidth = dp(36); minHeight = dp(32)
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            minWidth = 0; minHeight = 0
+            setPadding(dp(8), 0, dp(8), 0)
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
             background = outlined(false)
             setOnClickListener {
                 if (!s.fileSet || s.used.contains(ch)) hidden.add(ch) else picked.remove(ch)
@@ -340,9 +326,14 @@ class MixerActivity : AppCompatActivity() {
                 buildRows()
                 toast(getString(R.string.mixer_channel_hidden, ch + 1))
             }
-        })
-        rows.add(readoutAndMute(meter, mute, extras))
-        return rows
+        }
+        return levelRow(channelLabel(s, ch),
+            read = { MixerPreferences.readInstrumentLevel(prefs, ch) },
+            write = { v ->
+                MixerPreferences.saveInstrumentLevel(prefs, ch, v)
+                service?.setMixerInstrumentLevel(ch, v)
+            },
+            max = LEVEL_SEEKBAR_MAX, labelView = pct, trailing = listOf(mute, hide))
     }
 
     /** Multi-select picker of unused Main channels; ◆ marks saved settings. */
@@ -379,15 +370,18 @@ class MixerActivity : AppCompatActivity() {
             .show()
     }
 
-    /** Main channels not currently shown: after the full-set policy that is exactly the hidden ones. */
+    /** Channels the card could show: everything the policy hides (a file's
+     *  unused range) plus what the user hid. One policy for every section
+     *  type, the Main card's (owner 24.12). */
     private fun visibleCandidateChannels(s: MixerSection): List<Int> =
-        (0..15).filter { hidden.contains(it) }
+        ((s.fullRange - visibleChannels(s)) + (hidden intersect s.used)).sorted()
 
     // ── Row shapes, proven on-device by release 164b1e4 ──
 
     private fun levelRow(caption: String, read: () -> Float, write: (Float) -> Unit,
                          max: Int, labelView: TextView,
-                         div: Int = LEVEL_SEEKBAR_UNIT): View {
+                         div: Int = LEVEL_SEEKBAR_UNIT,
+                         trailing: List<View> = emptyList()): View {
         val cap = TextView(this).apply {
             text = caption
             textSize = 12f
@@ -416,28 +410,23 @@ class MixerActivity : AppCompatActivity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) }
+            // Fixed-height strip: the row no longer stretches to the
+            // platform SeekBar's own minimum — that, not the buttons, is
+            // what made rows tall (owner 24.12).
+            layoutParams = LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(2) }
             addView(cap)
             addView(fader, LinearLayout.LayoutParams(0, -2, 1f))
             addView(labelView)
+            trailing.forEach { addView(it) }
         }
     }
 
-    private fun meterLabel(): TextView = TextView(this).apply {
-        text = "\u2013\u2013"
-        textSize = 11f
-        gravity = Gravity.CENTER_VERTICAL or Gravity.END
-        setTextColor(getColor(R.color.ui_muted))
-    }
-
-    private fun readoutAndMute(meter: TextView, mute: Button, extra: List<View> = emptyList()): View =
+    private fun actionRow(buttons: List<View>): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
             layoutParams = LinearLayout.LayoutParams(-1, -2)
-            addView(meter, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(mute)
-            extra.forEach { addView(it) }
+            buttons.forEach { addView(it) }
         }
 
     private fun levelLabel(level: Float) = TextView(this).apply {
@@ -452,8 +441,9 @@ class MixerActivity : AppCompatActivity() {
         text = muteLabel(muteState(tag))
         contentDescription = null
         textSize = 11f
-        minWidth = dp(56); minHeight = dp(32)
-        setPadding(dp(10), dp(4), dp(10), dp(4))
+        minWidth = 0; minHeight = 0
+        setPadding(dp(10), 0, dp(10), 0)
+        layoutParams = LinearLayout.LayoutParams(dp(64), dp(40))
         background = outlined(muteState(tag))
         setOnClickListener { toggleMute(tag) }
     }
@@ -589,12 +579,6 @@ class MixerActivity : AppCompatActivity() {
 
     private fun levelText(level: Float): String = "%.0f%%".format(level.coerceIn(0f, 9f) * 100f)
 
-    private fun dbLabel(peak: Float): String {
-        if (!peak.isFinite() || peak <= 0.0001f) return "\u2013\u2013"
-        val db = 20.0 * Math.log10(peak.toDouble())
-        return "%.1f dB".format(if (db > 0.0) 0.0 else db)
-    }
-
     private fun toast(text: String) =
         android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show()
 
@@ -602,7 +586,6 @@ class MixerActivity : AppCompatActivity() {
 
     /** Push the latest known state into (freshly built) rows. */
     private fun paintAll() {
-        masterMeter.text = dbLabel(masterPeak)
         masterLevelLabel.text = levelText(MixerPreferences.readMasterLevel(prefs))
         val masterMuted = MixerPreferences.readMasterMute(prefs)
         masterMuteBtn.text = muteLabel(masterMuted)
@@ -613,18 +596,6 @@ class MixerActivity : AppCompatActivity() {
             btn.text = muteLabel(m)
             btn.background = outlined(m)
         }
-        paintMeters()
-    }
-
-    private fun paintMeters() {
-        masterMeter.text = dbLabel(masterPeak)
-        for ((tag, label) in meterLabels) label.text = dbLabel(peakFor(tag))
-    }
-
-    private fun peakFor(tag: Int): Float = when (tag) {
-        in TAG_GROUP_BASE until TAG_GROUP_BASE + MixerPreferences.GROUP_COUNT ->
-            grpPeak[tag - TAG_GROUP_BASE]
-        else -> chPeak[tag - TAG_CHANNEL_BASE]
     }
 
     private fun levelFor(tag: Int): Float = when (tag) {
@@ -659,7 +630,7 @@ class MixerActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         observing = true
-        pollMeters()
+        pollNames()
     }
 
     override fun onStop() {
@@ -669,24 +640,17 @@ class MixerActivity : AppCompatActivity() {
         super.onStop()
     }
 
-    private fun pollMeters() {
-        if (!observing) return
+    /** Retry label lookups only until the bank is mapped; no meter loop
+     *  since the dB readout left the screen (24.12). */
+    private fun pollNames() {
+        if (!observing || presetsLoaded) return
         executor.execute {
             val svc = service
-            if (svc != null && svc.isEngineInitialized()) {
-                for (g in 0 until MixerPreferences.GROUP_COUNT) grpPeak[g] = svc.getMixerGroupPeak(g)
-                for (ch in 0 until MixerPreferences.CHANNEL_COUNT) chPeak[ch] = svc.getMixerInstrumentPeak(ch)
-                masterPeak = svc.getMasterPeakMeter()
-                val needNames = !presetsLoaded && svc.getSoundFontCount() > 0
-                runOnUiThread {
-                    if (observing && !isFinishing && !isDestroyed) {
-                        paintMeters()
-                        if (needNames) refreshPresetNames()
-                    }
-                }
+            if (svc != null && svc.isEngineInitialized() && svc.getSoundFontCount() > 0) {
+                refreshPresetNames()
             }
-            if (observing) meterPoll =
-                executor.schedule({ pollMeters() }, 500, TimeUnit.MILLISECONDS)
+            if (observing && !presetsLoaded) meterPoll =
+                executor.schedule({ pollNames() }, 1000, TimeUnit.MILLISECONDS)
         }
     }
 

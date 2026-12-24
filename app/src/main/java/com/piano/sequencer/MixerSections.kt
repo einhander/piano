@@ -24,9 +24,10 @@ import java.io.File
  * into the Main section.
  *
  * File sections: one per file set still referenced by a content-bearing cell.
- * Channels shown = the channels the file actually plays (parsed note events);
- * if the file cannot be parsed, the whole 16-channel range shows, so a broken
- * file never silently strips a section the app believes is in use. The group
+ * Channels shown = the channels the file actually plays (parsed note events),
+ * plus any channel of the set's range the user picked; if the file cannot be
+ * parsed, the whole 16-channel range shows, so a broken file never silently
+ * strips a section the app believes is in use. The group
  * fader for a file section is always shown: the file as a whole stays tunable.
  *
  * A group with no referenced set is neither shown nor kept: its stored levels
@@ -101,11 +102,18 @@ object MixerSections {
         }
     }
 
-    /** Channels to paint for a section. Main = always the full set (plus picked, minus hidden in the UI); file = used, or full range when unparseable. */
-    fun displayChannels(section: MixerSection, picked: Set<Int>): Set<Int> = when {
-        !section.fileSet -> section.fullRange + picked.filter { it in section.fullRange }
-        section.used.isNotEmpty() -> section.used
-        else -> section.fullRange
+    /** Channels to paint for a section: policy ∪ picked. Main's policy is its
+     *  full set (owner 24.12: an empty Main card looks broken); a file's
+     *  policy is its note channels, falling back to the whole range when the
+     *  file cannot be parsed. picked lets the user add any channel of the
+     *  card's range — the one hide/show policy, the Main card's shape. */
+    fun displayChannels(section: MixerSection, picked: Set<Int>): Set<Int> {
+        val policy = when {
+            !section.fileSet -> section.fullRange
+            section.used.isNotEmpty() -> section.used
+            else -> section.fullRange
+        }
+        return policy + picked.filter { it in section.fullRange }
     }
 
     /** Channel keys whose mix settings survive the purge: exactly what the sections display. */

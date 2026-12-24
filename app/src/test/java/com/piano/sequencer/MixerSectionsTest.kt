@@ -81,7 +81,14 @@ class MixerSectionsTest {
         assertEquals((0..15).toSet(), MixerSections.displayChannels(main, picked = setOf(7, 40)))
         val mainEmpty = MixerSection(0, "Main", false, used = emptySet(), fullRange = (0..15).toSet())
         assertEquals((0..15).toSet(), MixerSections.displayChannels(mainEmpty, picked = emptySet()))
-        assertEquals(setOf(17), MixerSections.displayChannels(file, picked = setOf(20)))
+        // One policy for every card (owner 24.12: "у главной сделано лучше",
+        // "логика скрытия каналов разная"): picked adds any channel inside the
+        // card's own range — here 20 joins the file's used channel 17, while
+        // 40 is outside the range and ignored.
+        assertEquals(setOf(17, 20), MixerSections.displayChannels(file, picked = setOf(20)))
+        assertEquals(setOf(17), MixerSections.displayChannels(file, picked = emptySet()))
+        val fileBlankish = MixerSection(1, "x", true, used = emptySet(), fullRange = (16 until 32).toSet())
+        assertEquals((16 until 32).toSet(), MixerSections.displayChannels(fileBlankish, setOf(20)))
         // Unparseable file (used empty): fall back to the whole range.
         val blank = MixerSection(2, "?", true, used = emptySet(), fullRange = (32 until 48).toSet())
         assertEquals((32 until 48).toSet(), MixerSections.displayChannels(blank, emptySet()))
@@ -92,9 +99,9 @@ class MixerSectionsTest {
         val file = MixerSection(3, "A", true, used = setOf(48, 50), fullRange = (48 until 64).toSet())
         val sections = listOf(main, file)
         // Main displays its full set, so its whole 0..15 range survives the purge;
-        // the file section keeps exactly its note channels.
-        val keep = MixerSections.keepChannels(sections, picked = setOf(5))
-        assertEquals((0..15).toSet() + setOf(48, 50), keep)
+        // the file section keeps its note channels plus what the user picked.
+        val keep = MixerSections.keepChannels(sections, picked = setOf(5, 52))
+        assertEquals((0..15).toSet() + setOf(48, 50, 52), keep)
         assertEquals(setOf(0, 3), MixerSections.keepGroups(sections))
     }
 

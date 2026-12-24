@@ -68,6 +68,18 @@ public:
     // path when the mixer is unused.
     bool isBypass() const;
 
+    // Whether the shared send-FX return (the one synth-wide reverb/chorus
+    // wet sum) must be suppressed this block. Owner rule (24.12): mute is
+    // TRUE silence. The wet sum is rendered by the synth before our ladder
+    // can mute it, so a bus fed only by muted channels would leak a quiet
+    // tail past the mute. process() decides per block from the ACTUAL
+    // signal (which channels are sounding), and the decision latches while
+    // nothing sounds, so the reverb tail of an audible source keeps
+    // ringing while the tail of a muted one goes dead. A master mute always
+    // suppresses. Audio thread: process() writes, AudioMixerBus::sumSegments
+    //() reads in the same block.
+    bool sendReturnSuppressed() const { return mSendReturnSuppressed; }
+
     // Channel → group mapping (the single source of truth; the UI reuses it
     // for row labels). Out-of-range channels clamp to the first/last group.
     static int groupForChannel(int channel);
@@ -84,8 +96,10 @@ public:
                  float* dst, int frames);
 
     // Peak-hold maximums with a slow release, ~0..1: a new peak is taken
-    // instantly, silence decays to the floor. The UI polls them (Mixer screen
-    // at 500 ms). Call resetMeters() to clear them (playback (re)start).
+    // instantly, silence decays to the floor. The UI may poll them; the
+    // Mixer screen stopped doing so on 24.12 (the dB readout flickered —
+    // the audio callback resets the meters every block). Call
+    // resetMeters() to clear them (playback (re)start).
     float getGroupPeak(int group) const;
     float getInstrumentPeak(int channel) const;
     void resetMeters();
@@ -118,6 +132,15 @@ private:
     std::atomic<bool> mMasterMute{false};
     ChannelState mChannels[kChannelCount];
     GroupState mGroups[kGroupCount];
+
+    // Send-FX return gate (see sendReturnSuppressed()): audio-thread state,
+    // written by process(), read by AudioMixerBus::sumSegments() in the same
+    // block. Plain bools like mMeterLastNs below; resetMeters() (playback
+    // (re)start, UI thread) deliberately does NOT clear the latch — notes
+    // flushed at stop can still ring as a reverb tail, and a false latch on
+    // a silent engine is silent anyway.
+    bool mSendTailFromMuted{false};      // last sounding block was muted-only
+    bool mSendReturnSuppressed{false};   // decision for the current block
 
     // decayMeters() runs on the audio thread (which knows the sample rate),
     // so the per-call release factor is derived there from the elapsed

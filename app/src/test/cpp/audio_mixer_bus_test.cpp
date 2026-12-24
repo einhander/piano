@@ -108,7 +108,9 @@ int main() {
         assert(close(fx.track0[2], -0.7f));
     }
 
-    // ── master mute zeroes the sum; fx return still added (unscaled) ──
+    // ── master mute is a full silence: nothing, not even the shared FX
+    // return, may survive it (owner: muted tracks stayed "quiet but
+    // audible", 24.12; the return is a send-effect of the muted source).
     {
         AudioMixerBus bus;
         assert(bus.prepare(kFrames));
@@ -119,8 +121,90 @@ int main() {
         auto view = segmentView(fx, 0);
         bus.sumSegments(view.data(), kChannels, fx.track0.data() + 1, 0, kFrames,
                         fx.shared.data());
-        assert(close(fx.track0[1], 0.05f));   // only the fx return remains
-        assert(close(fx.track0[2], 0.05f));
+        assert(close(fx.track0[1], 0.0f));
+        assert(close(fx.track0[2], 0.0f));
+    }
+
+    // ── instrument mute silences that channel; the shared reverb/chorus
+    // return is ONE stereo unit for the whole instrument set, so it stays
+    // while at least one channel is still carrying signal through the
+    // ladder (ch0 here). The return is added to the track once per block.
+    {
+        AudioMixerBus bus;
+        assert(bus.prepare(kFrames));
+        Fixture fx;
+        fx.fillChannel(3, 1.0f);       // muted below
+        fx.fillChannel(0, 0.5f);       // untouched, same group 0
+        fx.fillShared(0.1f);
+        bus.mixer().setInstrumentMute(3, true);
+        auto view = segmentView(fx, 0);
+        bus.sumSegments(view.data(), kChannels, fx.track0.data() + 1, 0, kFrames,
+                        fx.shared.data());
+        assert(close(fx.track0[1], 0.5f + 0.1f));    // live ch0 L + the send return
+        assert(close(fx.track0[2], -0.5f + 0.1f));   // ch0 R is negative; return adds +0.1
+    }
+
+    // ── the lone active channel muted: the output is exactly zero, no
+    // reverb tail leaking through the shared return (the owner's exact
+    // scenario: one file in the sequencer, its channels muted).
+    {
+        AudioMixerBus bus;
+        assert(bus.prepare(kFrames));
+        Fixture fx;
+        fx.fillChannel(3, 1.0f);
+        fx.fillShared(0.1f);
+        bus.mixer().setInstrumentMute(3, true);
+        auto view = segmentView(fx, 0);
+        bus.sumSegments(view.data(), kChannels, fx.track0.data() + 1, 0, kFrames,
+                        fx.shared.data());
+        assert(close(fx.track0[1], 0.0f));
+        assert(close(fx.track0[2], 0.0f));
+    }
+
+    // ── group mute also zeroes the shared return of its group
+    {
+        AudioMixerBus bus;
+        assert(bus.prepare(kFrames));
+        Fixture fx;
+        fx.fillChannel(0, 1.0f);
+        fx.fillShared(0.1f);
+        bus.mixer().setGroupMute(0, true);
+        auto view = segmentView(fx, 0);
+        bus.sumSegments(view.data(), kChannels, fx.track0.data() + 1, 0, kFrames,
+                        fx.shared.data());
+        assert(close(fx.track0[1], 0.0f));
+        assert(close(fx.track0[2], 0.0f));
+    }
+
+    // ── the gate latches across the reverb tail: after a mute-only block,
+    // a following silent block keeps the return dead (that is the tail of
+    // the just-muted source); a block with sound opens it again.
+    {
+        AudioMixerBus bus;
+        assert(bus.prepare(kFrames));
+        Fixture fx;
+        fx.fillChannel(3, 1.0f);       // the only source, carrying signal
+        fx.fillShared(0.1f);
+        bus.mixer().setInstrumentMute(3, true);
+        auto view = segmentView(fx, 0);
+        bus.sumSegments(view.data(), kChannels, fx.track0.data() + 1, 0, kFrames,
+                        fx.shared.data());
+        assert(bus.mixer().sendReturnSuppressed());   // muted source: dead
+        // Reverb tail block: synth output zero, still muted.
+        fx.fillChannel(3, 0.0f);
+        fx.track0.assign(static_cast<size_t>(kFrames) * 2 + 2, 0.0f);
+        bus.sumSegments(view.data(), kChannels, fx.track0.data() + 1, 0, kFrames,
+                        fx.shared.data());
+        assert(bus.mixer().sendReturnSuppressed());   // latch holds through the tail
+        assert(close(fx.track0[1], 0.0f));
+        // Unmute and play again: the gate reopens with real sound.
+        bus.mixer().setInstrumentMute(3, false);
+        fx.fillChannel(3, 0.25f);
+        fx.track0.assign(static_cast<size_t>(kFrames) * 2 + 2, 0.0f);
+        bus.sumSegments(view.data(), kChannels, fx.track0.data() + 1, 0, kFrames,
+                        fx.shared.data());
+        assert(!bus.mixer().sendReturnSuppressed());
+        assert(close(fx.track0[1], 0.25f + 0.1f));    // dry + shared return
     }
 
     // ── segment offset addressing matches the legacy loop ──
